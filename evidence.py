@@ -31,13 +31,21 @@ _STOP = _FILLER | set("""
     explain describe give tell between difference differences compare versus
     briefly short answer please using used also more most such its they their
     than like one some only both all through during other while because each
-    there them then may very being often due much many types
+    there them then may very being often due much many types comparison use
+    provide need needs want help please example examples information details
 """.split())
 _SOCIAL = {"facebook.com", "instagram.com", "tiktok.com", "quora.com",
            "reddit.com", "pinterest.com", "x.com", "twitter.com"}
 _INSTITUTIONS = (".edu", ".gov", ".ac.uk", ".edu.au", ".ac.in", ".arxiv.org",
                  ".doi.org", ".nature.com", ".science.org", ".esa.int")
 SUMMARY_WORDS = 65
+_BOILERPLATE = re.compile(
+    r"\b(?:study pack|flashcards?|quiz questions|free trial|sign up|subscribe|"
+    r"book a demo|contact us|learn more|privacy policy|all rights reserved|"
+    r"skip to content|accept cookies|table of contents|click here|buy now|"
+    r"this (?:guide|article|blog|post)|we (?:will|'ll) (?:explore|discuss)|"
+    r"you['’]ve got|in this tutorial|that['’]s the power)\b", re.I
+)
 
 
 def words(text: str) -> list[str]:
@@ -65,7 +73,7 @@ def rank_sources(sources: list, question: str, limit: int, *, researcher=False) 
             continue
         text = source["snippet"]
         overlap = topic & terms(source["title"] + " " + text)
-        if not researcher and topic and len(overlap) < min(2, len(topic)):
+        if not researcher and topic and len(overlap) < min(3, (len(topic) + 2) // 2):
             continue
         score = len(overlap) + int(("." + host).endswith(_INSTITUTIONS))
         ranked.append((score, host, source))
@@ -90,13 +98,43 @@ def sentences(text: str) -> list[str]:
 def passages(text: str):
     """Exclude search-page headings, cut-off snippets and navigation text."""
     for line in sentences(text):
-        if not line[0].isalnum() or line[0].islower() or not line.endswith((".", "!", "。")):
+        if _BOILERPLATE.search(line) or not line[0].isalnum() or line[0].islower() or not line.endswith((".", "!", "。", "।")):
             continue
         if re.match(r"^(?:Over the next|At that time|In that year|This|These|Those|It|They|Their|Its)\b", line):
             continue
         if "..." in line or len(line) > 410 or not 6 <= len(line.split()) < SUMMARY_WORDS:
             continue
         yield line
+
+
+def focus_sources(question: str, sources: list) -> list:
+    """Select passages about the question from both snippets and extracted pages."""
+    topic = terms(question)
+    focused = []
+    for source in sources:
+        candidates = {}
+        for field in ("snippet", "content"):
+            for line in sentences(source.get(field, "")):
+                line = re.sub(r"^(?:[-*•]\s+|\d+[.)]\s+)", "", line).strip()
+                # Article footnotes use their own numbering, unrelated to AIPRA's links.
+                line = re.sub(r"\s*\[\d+(?:\s*[,\-–]\s*\d+)*\]", "", line)
+                if (_BOILERPLATE.search(line) or line.startswith(("#", "|", "http"))
+                        or line.endswith("?") or len(line) > 650 or "..." in line):
+                    continue
+                keys = terms(line)
+                coverage = len(keys & topic)
+                if not keys or coverage < min(2, (len(topic) + 1) // 2):
+                    continue
+                if len(topic) >= 5 and coverage < 3 and len(keys - topic) < 4:
+                    continue
+                candidates[line] = (coverage, line.endswith("."), min(len(keys - topic), 12))
+        if not candidates:
+            continue
+        ranked = sorted(candidates, key=candidates.get, reverse=True)[:6]
+        if len(topic) >= 5 and candidates[ranked[0]][0] < 3:
+            continue
+        focused.append({**source, "snippet": ranked[0], "content": "\n".join(ranked)})
+    return focused
 
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*%?")
@@ -118,7 +156,7 @@ def supported_statements(answer: str, sources: list) -> list[str]:
         keys = terms(statement)
         numbers = set(_NUMBER.findall(statement))
         negative = bool(_NEGATION.search(statement))
-        if not keys or len(statement.split()) > SUMMARY_WORDS or not statement.endswith((".", "!", "。")):
+        if not keys or len(statement.split()) > SUMMARY_WORDS or not statement.endswith((".", "!", "。", "।")):
             break
         if any(numbers <= figures and negative == neg and len(keys & tokens) >= max(min(2, len(keys)), len(keys) * 0.5)
                for tokens, figures, neg in contexts):
@@ -133,28 +171,30 @@ def excerpt_answer(question: str, sources: list, limit: int, summary: str = "") 
     """Use complete, numbered quotations when no reliable synthesis is available."""
     topic = terms(question)
     excerpts = []
+    ranked = []
     seen = [terms(summary)] if summary else []
     for index, source in enumerate(sources, 1):
         candidates = []
-        for line in passages(source["snippet"]):
+        for line in passages(source.get("content") or source["snippet"]):
             keys = terms(line)
             if not keys or (topic and not topic & keys):
-                continue
-            if any(len(keys & prev) >= 0.7 * min(len(keys), len(prev)) for prev in seen):
                 continue
             if summary and (len(keys & topic) < min(2, len(topic)) or len(keys - seen[0]) < 4):
                 continue
             candidates.append((len(keys & topic), min(len(keys - topic), 10), line, keys))
         if candidates:
-            _, _, line, keys = max(candidates, key=lambda item: item[:2])
-            excerpts.append(f'“{line}” [{index}]')
-            seen.append(keys)
+            ranked.append((*max(candidates, key=lambda item: item[:2]), index))
+    for _, _, line, keys, index in sorted(ranked, key=lambda item: item[:2], reverse=True):
+        if any(len(keys & prev) >= 0.7 * min(len(keys), len(prev)) for prev in seen):
+            continue
+        excerpts.append(f'“{line}” [{index}]')
+        seen.append(keys)
         if len(excerpts) == limit + (0 if summary else 1):
             break
     if summary:
-        return {"summary": summary, "findings": excerpts}
+        return {"summary": summary, "findings": excerpts, "method": "search"}
     if excerpts:
-        return {"summary": excerpts[0], "findings": excerpts[1:]}
+        return {"summary": excerpts[0], "findings": excerpts[1:], "method": "excerpts"}
     return None
 
 
@@ -165,7 +205,7 @@ def researcher_subject(question: str) -> tuple[str, set[str]] | None:
         return None
     name = re.sub(r"['’]s$", "", match["name"], flags=re.I)
     remainder = question[:match.start()] + " " + question[match.end():]
-    topic = {w for w in words(remainder) if len(w) > 2 and w not in _FILLER}
+    topic = {w for w in words(remainder) if len(w) > 2 and w not in _STOP}
     return name, topic
 
 

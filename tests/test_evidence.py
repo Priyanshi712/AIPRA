@@ -1,9 +1,10 @@
+import json
 import unittest
 from unittest.mock import patch
 
 import agent
 from evidence import SUMMARY_WORDS, researcher_subject, supported_statements
-from llm import GeminiError, citation_supported
+from llm import GeminiError, IncompleteAnswer, analyze_sources, citation_supported
 from search import SearchEngine
 
 
@@ -123,6 +124,40 @@ class ResearchEvidenceTests(unittest.TestCase):
         self.assertEqual(answer["summary"], first + " " + second)
         self.assertLessEqual(len(answer["summary"].split()), SUMMARY_WORDS)
         self.assertEqual(answer["findings"], [detail])
+
+    def test_ads_and_background_do_not_fill_findings_or_details(self):
+        question = "How did Vera Rubin use galaxy rotation curves to provide evidence for dark matter?"
+        evidence = "Rubin measured flat galaxy rotation curves that provided evidence of dark matter."
+        hit1 = hit("Vera Rubin and dark matter", evidence)
+        hit1["content"] = ("Vera Rubin was born in Philadelphia. "
+                           "Get a free study pack on dark matter with 30 flashcards. "
+                           "Rubin used galaxy rotation measurements to infer dark matter [4,7].")
+        self.engine.search_with_answer.return_value = ([hit1], "")
+        self.synthesize.return_value = {"summary": evidence, "findings": []}
+        result = agent.run_research_agent(question)
+        self.assertEqual(result["findings"], [])
+        for text in (result["report"], result["sources"][0]["content"]):
+            self.assertNotIn("Philadelphia", text)
+            self.assertNotIn("flashcards", text)
+            self.assertNotIn("[4,7]", text)
+            self.assertIn("rotation", text)
+
+    def test_incomplete_synthesis_reuses_original_evidence(self):
+        sources = [hit("Bread", "Yeast releases carbon dioxide that makes bread rise.")]
+        reply = json.dumps({"summary": "Yeast releases carbon dioxide that makes bread rise [1].",
+                            "findings": []})
+        with patch("llm.call_gemini", side_effect=[IncompleteAnswer(), reply]) as model:
+            answer = analyze_sources("Why does bread rise?", sources)
+        self.assertIn("carbon dioxide", answer["summary"])
+        self.assertEqual(model.call_count, 2)
+        self.assertIn(sources[0]["snippet"], model.call_args.args[0])
+
+    def test_unsupported_summary_gets_one_retry_then_abstains(self):
+        sources = [hit("Bread", "Yeast releases carbon dioxide that makes bread rise.")]
+        with patch("llm.call_gemini", return_value='{"summary":"Bread costs 99 dollars [1]."}') as model:
+            with self.assertRaises(GeminiError):
+                analyze_sources("Why does bread rise?", sources)
+        self.assertEqual(model.call_count, 2)
 
     def test_empty_search_is_distinct_from_search_outage(self):
         engine = SearchEngine()

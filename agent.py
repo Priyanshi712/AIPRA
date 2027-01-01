@@ -7,9 +7,9 @@ Coordinates research planning, searching, and analysis
 import re
 from itertools import chain, zip_longest
 from typing import Dict, List, Any
-from evidence import (SUMMARY_WORDS, excerpt_answer, matching_passage, rank_sources,
+from evidence import (SUMMARY_WORDS, excerpt_answer, focus_sources, matching_passage, rank_sources,
                       researcher_subject, supported_statements)
-from llm import GeminiError, create_research_plan, analyze_sources, extractive_analyze_sources
+from llm import GeminiError, create_research_plan, analyze_sources
 from search import get_search_engine, enrich_sources_with_content, normalize_url
 
 
@@ -92,25 +92,20 @@ def build_result(question, depth, num_sources, answer, sources, queries):
     """Keep the short answer, expanded report and exported source numbers in sync."""
     summary = answer["summary"]
     findings = list(answer["findings"])
-    report_depth = {"Quick": "Quick Overview", "Deep": "Deep Analysis"}.get(depth, depth)
-    extra = extractive_analyze_sources(question, sources, report_depth) if sources else {}
     limit = finding_limit(depth)
-    if sources and not researcher_subject(question):
-        for item in extra["findings"]:
-            if len(findings) >= limit:
-                break
-            text = item["text"]
-            body = text.rsplit(" [", 1)[0].strip()
-            if body and body not in summary and not any(body in f for f in findings):
-                findings.append(text)
     findings = findings[:limit]
     raw = []
     for idx, text in enumerate(findings, 1):
         refs = [int(n) for group in re.findall(r"\[([\d, ]+)\]", text)
                 for n in re.findall(r"\d{1,4}", group) if 1 <= int(n) <= len(sources)]
         raw.append({"id": idx, "text": text, "display": text, "source_ids": refs})
-    details = answer.get("detailed_analysis") or extra.get("detailed_analysis", "")
-    comparison = answer.get("source_comparison") or extra.get("source_comparison", "")
+    details = answer.get("detailed_analysis", "")
+    comparison = answer.get("source_comparison", "")
+    if sources and not details:
+        details = "\n\n".join(f'[{i}] {source["snippet"]}' for i, source in enumerate(sources, 1))
+    if sources and not comparison:
+        pages = sum(bool(s.get("is_page_extracted")) for s in sources)
+        comparison = f"Retrieved page text for {pages} of {len(sources)} sources. Other evidence comes from search excerpts."
     conclusion = answer.get("conclusion") or summary
     report = f"# Research Report: {question}\n\n## Executive Summary\n{summary}\n\n## Key Findings\n"
     report += "\n".join(f"- {finding}" for finding in findings)
@@ -119,6 +114,7 @@ def build_result(question, depth, num_sources, answer, sources, queries):
     report += "\n".join(f"[{i}] {s['title']} ({s['url']})" for i, s in enumerate(sources, 1))
     return {
         "query": question, "summary": summary, "findings": findings,
+        "method": answer.get("method", "gemini") if sources else "insufficient",
         "sources": sources, "total_sources": len(sources), "report": report,
         "depth": depth, "source_target": num_sources, "search_queries_used": queries,
         "insufficient_evidence": not sources, "findings_count": len(findings),
@@ -150,7 +146,9 @@ def research_topic(engine, question, depth, query_count, num_sources):
     if not sources:
         return insufficient("No retrieved source matched this question closely enough."), [], queries
 
-    sources = enrich_sources_with_content(sources, max_workers=5, timeout=4)
+    sources = focus_sources(question, enrich_sources_with_content(sources, max_workers=5, timeout=4))
+    if not sources:
+        return insufficient("The pages matched some keywords but contained no relevant passages."), [], queries
     if gemini_error is None:
         try:
             answer = analyze_sources(question, sources, depth)
@@ -255,7 +253,7 @@ def short_answer(statements: list[str]) -> dict:
     count = 1
     while count < min(3, len(parts)) and len(" ".join(parts[:count + 1]).split()) <= SUMMARY_WORDS:
         count += 1
-    return {"summary": " ".join(parts[:count]), "findings": parts[count:]}
+    return {"summary": " ".join(parts[:count]), "findings": parts[count:], "method": "search"}
 
 
 def validate_research_result(result: Dict[str, Any]) -> bool:

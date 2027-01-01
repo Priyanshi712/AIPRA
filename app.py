@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 from html import escape
 from agent import run_research_agent
+from llm import get_gemini_api_key
 from Voice_Input import get_voice_query
 from Image_input import get_image_query
 
@@ -70,7 +71,7 @@ st.set_page_config(
     page_title="AIPRA",
     page_icon=get_page_icon(),
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 
@@ -80,6 +81,9 @@ st.set_page_config(
 
 if "research_history" not in st.session_state:
     st.session_state.research_history = []
+
+if "favorites" not in st.session_state:
+    st.session_state.favorites = {}
 
 if "total_queries" not in st.session_state:
     st.session_state.total_queries = 0
@@ -119,1744 +123,123 @@ def format_time(seconds):
     return f"{seconds / 60:.1f}m"
 
 
-# ============================================================
-# GLOBAL CSS
-# ============================================================
+def set_question(question="", result=None):
+    st.session_state.aipra_input_mode = "✍️ Type"
+    st.session_state.research_question = question
+    st.session_state.last_result = result
+    st.session_state.last_query = question if result else ""
+
+
+def clear_history():
+    st.session_state.research_history = []
+    st.session_state.favorites = {}
+    st.session_state.total_queries = 0
+    st.session_state.milestones = []
+    set_question()
+
+
+def toggle_favorite(result):
+    favorites = st.session_state.favorites
+    question = result["query"]
+    if question in favorites:
+        del favorites[question]
+    else:
+        favorites[question] = result
+
+
+def icon(name):
+    paths = {
+        "workspace": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+        "download": "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+        "code": "m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+        "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
+        "spark": "M10 4c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9ZM19 1v6m-3-3h6",
+        "edit": "M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 5l3 3m-9 9-4 1 1-4L18 3q1-1 2 0l1 1q1 1 0 2z",
+    }
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+           f'stroke="#91b5ff" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
+           f'<path d="{paths[name]}"/></svg>')
+    encoded = base64.b64encode(svg.encode()).decode("ascii")
+    return f'<img width="18" height="18" alt="" src="data:image/svg+xml;base64,{encoded}"/>'
+
+
+with open(os.path.join(_ASSETS_DIR, "workspace.css"), encoding="utf-8") as stylesheet:
+    render_html(f"<style>{stylesheet.read()}</style>")
+with open(os.path.join(_ASSETS_DIR, "engine.svg"), "rb") as graphic:
+    engine_uri = "data:image/svg+xml;base64," + base64.b64encode(graphic.read()).decode("ascii")
 
-render_html(
-    """
-    <style>
-
-    /* ========================================================
-       GLOBAL
-       ======================================================== */
-
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-
-    * {
-        box-sizing: border-box;
-    }
-
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-    }
-
-    .stApp {
-        background:
-            radial-gradient(
-                circle at 75% 10%,
-                rgba(55, 100, 180, 0.10),
-                transparent 30%
-            ),
-            radial-gradient(
-                circle at 15% 80%,
-                rgba(70, 100, 180, 0.06),
-                transparent 28%
-            ),
-            #05070b !important;
-
-        color: #f4f7fb;
-    }
-
-    [data-testid="stHeader"] {
-        background: transparent !important;
-    }
-
-    [data-testid="stToolbar"] {
-        display: none;
-    }
-
-    .main {
-        background: transparent !important;
-    }
-
-    .main .block-container {
-        max-width: 1450px;
-        padding: 1.5rem 3rem 5rem 3rem;
-    }
-
-
-    /* ========================================================
-       SIDEBAR
-       ======================================================== */
-
-    [data-testid="stSidebar"] {
-        background:
-            linear-gradient(
-                180deg,
-                rgba(7, 10, 16, 0.98),
-                rgba(5, 7, 11, 0.98)
-            ) !important;
-
-        border-right: 1px solid rgba(255,255,255,0.06);
-    }
-
-    [data-testid="stSidebar"] > div {
-        padding-top: 1rem;
-    }
-
-    .sidebar-logo {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 12px 8px 28px 8px;
-    }
-
-    .sidebar-logo-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        background: #ffffff;
-
-        box-shadow: 0 0 20px rgba(255,255,255,0.2);
-        border: 1px solid rgba(255,255,255,0.3);
-        overflow: hidden;
-
-        font-size: 17px;
-        font-weight: 700;
-    }
-
-    .sidebar-logo-icon img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .sidebar-logo-text {
-        font-size: 26px !important;
-        font-weight: 800 !important;
-        letter-spacing: -0.4px !important;
-    }
-
-    .sidebar-section {
-        margin-top: 25px;
-        margin-bottom: 10px;
-
-        font-size: 9px;
-        font-weight: 600;
-        letter-spacing: 2px;
-        text-transform: uppercase;
-
-        color: #929daf;
-    }
-
-    .sidebar-item {
-        padding: 11px 12px;
-        margin: 4px 0;
-
-        border-radius: 12px;
-
-        color: #8c96a5;
-        font-size: 12px;
-
-        transition: 0.2s ease;
-    }
-
-    .sidebar-item:hover {
-        background: rgba(255,255,255,0.04);
-        color: #f5f7fa;
-    }
-
-    .sidebar-item.active {
-        background:
-            linear-gradient(
-                90deg,
-                rgba(71,125,255,0.16),
-                rgba(71,125,255,0.04)
-            );
-
-        color: #dfe8ff;
-
-        border: 1px solid rgba(71,125,255,0.16);
-    }
-
-    .history-card {
-        padding: 12px;
-
-        margin: 7px 0;
-
-        border-radius: 12px;
-
-        background: rgba(255,255,255,0.025);
-
-        border: 1px solid rgba(255,255,255,0.05);
-
-        transition: 0.2s ease;
-    }
-
-    .history-card:hover {
-        background: rgba(255,255,255,0.045);
-        border-color: rgba(71,125,255,0.2);
-    }
-
-    .history-time {
-        color: #4f8cff;
-        font-size: 9px;
-        letter-spacing: 1px;
-        text-transform: uppercase;
-        margin-bottom: 5px;
-    }
-
-    .history-query {
-        color: #b9c1cc;
-        font-size: 11px;
-        line-height: 1.45;
-    }
-
-
-    /* ========================================================
-       TOP NAV
-       ======================================================== */
-
-    .topbar {
-        height: 58px;
-
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-
-        margin-bottom: 28px;
-
-        border-bottom: 1px solid rgba(255,255,255,0.05);
-    }
-
-    .brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-
-    .brand-symbol {
-        width: 36px;
-        height: 36px;
-
-        border-radius: 10px;
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        background: #ffffff;
-
-        box-shadow: 0 0 18px rgba(255,255,255,0.2);
-        border: 1px solid rgba(255,255,255,0.3);
-        overflow: hidden;
-
-        font-size: 12px;
-        font-weight: 700;
-    }
-
-    .brand-symbol img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .brand-name {
-        font-size: 26px !important;
-        font-weight: 800 !important;
-        letter-spacing: -0.3px !important;
-    }
-
-    .brand-status {
-        margin-left: 8px;
-
-        padding: 5px 9px;
-
-        border-radius: 20px;
-
-        background: rgba(53,211,151,0.08);
-        border: 1px solid rgba(53,211,151,0.15);
-
-        color: #54dca7;
-
-        font-size: 9px;
-    }
-
-    .top-actions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-
-    .top-pill {
-        padding: 10px 16px;
-
-        border-radius: 22px;
-
-        background: rgba(255,255,255,0.035);
-
-        border: 1px solid rgba(255,255,255,0.07);
-
-        color: #a9b1bd;
-
-        font-size: 11px;
-
-        transition: all 0.2s ease;
-    }
-
-    .top-pill:hover {
-        opacity: 0.9;
-        transform: translateY(-1px);
-    }
-
-
-    /* ========================================================
-       HERO
-       ======================================================== */
-
-    .hero {
-        margin-bottom: 24px;
-    }
-
-    .hero-eyebrow {
-        color: #628eff;
-
-        font-size: 10px;
-        font-weight: 600;
-
-        letter-spacing: 2.5px;
-        text-transform: uppercase;
-
-        margin-bottom: 13px;
-    }
-
-    .hero-title {
-        font-size: 38px;
-        line-height: 1.1;
-
-        font-weight: 500;
-
-        letter-spacing: -2px;
-
-        color: #f3f6fb;
-
-        margin: 0;
-    }
-
-    .hero-title span {
-        background:
-            linear-gradient(
-                100deg,
-                #ffffff,
-                #7ea6ff
-            );
-
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-    }
-
-    .hero-subtitle {
-        color: #aeb9c8;
-
-        font-size: 13px;
-
-        margin-top: 13px;
-
-        line-height: 1.7;
-    }
-
-
-    /* ========================================================
-       WORKSPACE
-       ======================================================== */
-
-    .workspace {
-        position: relative;
-
-        padding: 25px;
-
-        border-radius: 28px;
-
-        background:
-            linear-gradient(
-                145deg,
-                rgba(18,25,36,0.80),
-                rgba(7,10,16,0.82)
-            );
-
-        border: 1px solid rgba(255,255,255,0.075);
-
-        box-shadow:
-            0 30px 100px rgba(0,0,0,0.35),
-            inset 0 1px 0 rgba(255,255,255,0.035);
-
-        backdrop-filter: blur(25px);
-    }
-
-
-    /* ========================================================
-       AGENT CARD
-       ======================================================== */
-
-    .agent-card {
-        min-height: 300px;
-
-        padding: 28px;
-
-        border-radius: 25px;
-
-        background:
-            radial-gradient(
-                circle at 80% 20%,
-                rgba(72,130,255,0.28),
-                transparent 35%
-            ),
-            linear-gradient(
-                145deg,
-                #152b52,
-                #101c36 55%,
-                #0b1324
-            );
-
-        border: 1px solid rgba(109,157,255,0.25);
-
-        box-shadow:
-            0 25px 70px rgba(30,75,160,0.18),
-            inset 0 1px 1px rgba(255,255,255,0.08);
-
-        position: relative;
-        overflow: hidden;
-    }
-
-    .agent-card::after {
-        content: "";
-
-        position: absolute;
-
-        width: 180px;
-        height: 180px;
-
-        right: -60px;
-        bottom: -80px;
-
-        background: rgba(77,130,255,0.18);
-
-        border-radius: 50%;
-
-        filter: blur(45px);
-    }
-
-    .agent-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-
-        margin-bottom: 30px;
-    }
-
-    .agent-icon {
-        width: 44px;
-        height: 44px;
-
-        border-radius: 12px;
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        background: #ffffff;
-
-        border: 1px solid rgba(255,255,255,0.3);
-        box-shadow: 0 0 20px rgba(255,255,255,0.15);
-        overflow: hidden;
-
-        font-size: 18px;
-    }
-
-    .agent-icon img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .agent-status {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-
-        padding: 8px 12px;
-
-        border-radius: 20px;
-
-        background: rgba(255,255,255,0.08);
-
-        color: #dce6fa;
-
-        font-size: 10px;
-    }
-
-    .green-dot {
-        width: 7px;
-        height: 7px;
-
-        border-radius: 50%;
-
-        background: #4de0a4;
-
-        box-shadow: 0 0 12px rgba(77,224,164,0.8);
-    }
-
-    .agent-title {
-        font-size: 25px;
-
-        font-weight: 500;
-
-        letter-spacing: -1px;
-
-        color: #f5f8ff;
-
-        margin-bottom: 6px;
-    }
-
-    .agent-subtitle {
-        color: #a2b1c8;
-
-        font-size: 12px;
-
-        margin-bottom: 24px;
-    }
-
-    .agent-tasks {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 7px;
-        padding-right: 5px;
-    }
-
-    .agent-task {
-        display: inline-block;
-
-        padding: 9px 13px;
-
-        margin: 0;
-
-        border-radius: 20px;
-
-        background: rgba(255,255,255,0.07);
-
-        border: 1px solid rgba(255,255,255,0.06);
-
-        color: #bdcae1;
-
-        font-size: 10px;
-    }
-
-    .agent-metrics {
-        position: absolute;
-
-        left: 28px;
-        right: 28px;
-        bottom: 25px;
-
-        display: flex;
-        gap: 30px;
-
-        padding-top: 17px;
-
-        border-top: 1px solid rgba(255,255,255,0.09);
-    }
-
-    .metric {
-        flex: 1;
-    }
-
-    .metric-label {
-        color: #95a2b5;
-
-        font-size: 9px;
-
-        text-transform: uppercase;
-
-        letter-spacing: 1.2px;
-
-        margin-bottom: 5px;
-    }
-
-    .metric-value {
-        color: #edf3ff;
-
-        font-size: 15px;
-
-        font-weight: 500;
-    }
-
-
-    /* ========================================================
-       QUERY CARD
-       ======================================================== */
-
-    .query-card {
-        min-height: 220px;
-
-        padding: 28px;
-
-        border-radius: 25px;
-
-        background:
-            linear-gradient(
-                145deg,
-                rgba(22,28,38,0.94),
-                rgba(10,14,21,0.96)
-            );
-
-        border: 1px solid rgba(255,255,255,0.07);
-
-        box-shadow:
-            0 25px 70px rgba(0,0,0,0.25),
-            inset 0 1px 0 rgba(255,255,255,0.035);
-    }
-
-    .card-label {
-        font-size: 9px;
-
-        color: #a2adbd;
-
-        text-transform: uppercase;
-
-        letter-spacing: 2px;
-
-        margin-bottom: 18px;
-    }
-
-    .query-title {
-        color: #eef2f8;
-
-        font-size: 18px;
-
-        font-weight: 500;
-
-        line-height: 1.45;
-
-        margin-bottom: 0;
-    }
-
-    .query-hint {
-        color: #9aa6b7;
-
-        font-size: 11px;
-
-        line-height: 1.6;
-
-        padding-top: 20px;
-
-        border-top: 1px solid rgba(255,255,255,0.05);
-    }
-
-
-    /* ========================================================
-       INPUTS
-       ======================================================== */
-
-    .stTextInput > div > div > input {
-        background: rgba(7,11,17,0.9) !important;
-
-        border: 1px solid rgba(255,255,255,0.09) !important;
-
-        border-radius: 16px !important;
-
-        color: #edf2f8 !important;
-
-        font-size: 14px !important;
-
-        padding: 17px 18px !important;
-
-        min-height: 58px !important;
-        margin-top: 10px !important;
-
-        box-shadow:
-            inset 0 1px 0 rgba(255,255,255,0.025);
-
-        transition: 0.25s ease !important;
-    }
-
-    .stTextInput > div > div > input:focus {
-        border-color: rgba(79,140,255,0.55) !important;
-
-        box-shadow:
-            0 0 0 3px rgba(79,140,255,0.08),
-            0 0 35px rgba(79,140,255,0.08) !important;
-    }
-
-    .stTextInput > div > div > input::placeholder {
-        color: #8e9bad !important;
-    }
-
-
-    /* ========================================================
-       SELECTBOX
-       ======================================================== */
-
-    .stSelectbox > div > div {
-        background: rgba(7,11,17,0.9) !important;
-
-        border: 1px solid rgba(255,255,255,0.08) !important;
-
-        border-radius: 14px !important;
-
-        color: #cbd3df !important;
-    }
-
-
-    /* ========================================================
-       SLIDER
-       ======================================================== */
-
-    .stSlider {
-        padding: 0 5px;
-    }
-
-    .stSlider [data-baseweb="slider"] {
-        margin-top: 5px;
-    }
-
-
-    /* ========================================================
-       BUTTON
-       ======================================================== */
-
-    .stButton > button {
-        min-height: 50px !important;
-
-        border-radius: 15px !important;
-
-        border: 1px solid rgba(117,159,255,0.25) !important;
-
-        background:
-            linear-gradient(
-                135deg,
-                #568cff,
-                #315dc0
-            ) !important;
-
-        color: white !important;
-
-        font-size: 11px !important;
-
-        font-weight: 600 !important;
-
-        letter-spacing: 1px !important;
-
-        text-transform: uppercase !important;
-
-        box-shadow:
-            0 10px 35px rgba(55,105,220,0.25) !important;
-
-        transition: 0.25s ease !important;
-    }
-
-    .stButton > button:hover {
-        transform: translateY(-2px);
-
-        box-shadow:
-            0 15px 45px rgba(55,105,220,0.35) !important;
-
-        border-color: rgba(130,170,255,0.45) !important;
-    }
-
-
-    /* ========================================================
-       RESEARCH CONTROLS
-       ======================================================== */
-
-    .controls {
-        margin-top: 26px;
-
-        padding: 20px;
-
-        border-radius: 20px;
-
-        background: rgba(255,255,255,0.025);
-
-        border: 1px solid rgba(255,255,255,0.055);
-    }
-
-    .control-label {
-        font-size: 9px;
-
-        color: #a2adbd;
-
-        letter-spacing: 1.5px;
-
-        text-transform: uppercase;
-
-        margin-bottom: 8px;
-    }
-
-
-    /* ========================================================
-       PROGRESS / THINKING
-       ======================================================== */
-
-    .thinking-card {
-        margin-top: 25px;
-
-        padding: 22px 25px;
-
-        border-radius: 20px;
-
-        background:
-            linear-gradient(
-                145deg,
-                rgba(18,25,35,0.95),
-                rgba(9,13,19,0.95)
-            );
-
-        border: 1px solid rgba(255,255,255,0.07);
-
-        box-shadow:
-            0 20px 60px rgba(0,0,0,0.3);
-    }
-
-    .thinking-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-
-        color: #aeb9c9;
-
-        font-size: 11px;
-
-        margin-bottom: 15px;
-    }
-
-    .thinking-text {
-        color: #a0adbd;
-
-        font-size: 11px;
-    }
-
-    .progress-wrap {
-        height: 4px;
-
-        border-radius: 10px;
-
-        background: rgba(255,255,255,0.06);
-
-        overflow: hidden;
-
-        margin-top: 18px;
-    }
-
-    .progress-fill {
-        height: 100%;
-
-        border-radius: 10px;
-
-        background:
-            linear-gradient(
-                90deg,
-                #467cff,
-                #82aaff
-            );
-
-        box-shadow:
-            0 0 15px rgba(70,124,255,0.6);
-
-        transition: width 0.5s ease;
-    }
-
-
-    /* ========================================================
-       RESULTS
-       ======================================================== */
-
-    .results-header {
-        display: flex;
-
-        align-items: center;
-
-        justify-content: space-between;
-
-        margin-top: 55px;
-
-        margin-bottom: 20px;
-    }
-
-    .results-title {
-        font-size: 22px;
-
-        font-weight: 500;
-
-        letter-spacing: -0.7px;
-
-        color: #edf1f7;
-    }
-
-    .results-count {
-        color: #9aa6b7;
-
-        font-size: 10px;
-
-        text-transform: uppercase;
-
-        letter-spacing: 1.5px;
-    }
-
-
-    /* ========================================================
-       SUMMARY
-       ======================================================== */
-
-    .summary-card {
-        padding: 28px;
-
-        border-radius: 23px;
-
-        background:
-            radial-gradient(
-                circle at 100% 0%,
-                rgba(73,124,255,0.13),
-                transparent 35%
-            ),
-            linear-gradient(
-                145deg,
-                rgba(19,27,39,0.95),
-                rgba(10,14,21,0.96)
-            );
-
-        border: 1px solid rgba(255,255,255,0.075);
-
-        box-shadow:
-            0 25px 70px rgba(0,0,0,0.28);
-
-        margin-bottom: 25px;
-    }
-
-    .summary-query {
-        color: #5f8fff;
-
-        font-size: 9px;
-
-        letter-spacing: 1.8px;
-
-        text-transform: uppercase;
-
-        margin-bottom: 13px;
-    }
-
-    .summary-text {
-        color: #cbd2dc;
-
-        font-size: 14px;
-
-        line-height: 1.85;
-    }
-
-
-    /* ========================================================
-       FINDINGS
-       ======================================================== */
-
-    .finding-grid {
-        display: grid;
-
-        grid-template-columns: repeat(2, 1fr);
-
-        gap: 15px;
-
-        margin-bottom: 30px;
-    }
-
-    .finding {
-        position: relative;
-
-        min-height: 150px;
-
-        padding: 22px;
-
-        border-radius: 20px;
-
-        background:
-            linear-gradient(
-                145deg,
-                rgba(19,26,37,0.9),
-                rgba(9,13,19,0.95)
-            );
-
-        border: 1px solid rgba(255,255,255,0.065);
-
-        box-shadow:
-            0 15px 45px rgba(0,0,0,0.22);
-
-        transition: 0.25s ease;
-    }
-
-    .finding:hover {
-        transform: translateY(-3px);
-
-        border-color: rgba(76,132,255,0.25);
-
-        box-shadow:
-            0 20px 55px rgba(0,0,0,0.35),
-            0 0 30px rgba(76,132,255,0.06);
-    }
-
-    .finding-number {
-        display: inline-flex;
-
-        align-items: center;
-        justify-content: center;
-
-        width: 30px;
-        height: 30px;
-
-        border-radius: 10px;
-
-        background: rgba(75,130,255,0.1);
-
-        border: 1px solid rgba(75,130,255,0.15);
-
-        color: #73a0ff;
-
-        font-size: 10px;
-
-        font-weight: 600;
-
-        margin-bottom: 18px;
-    }
-
-    .finding-text {
-        color: #b9c2cf;
-
-        font-size: 12px;
-
-        line-height: 1.7;
-    }
-
-
-    /* ========================================================
-       SOURCES
-       ======================================================== */
-
-    .source-card {
-        display: block;
-
-        padding: 20px 22px;
-
-        margin: 10px 0;
-
-        border-radius: 17px;
-
-        background:
-            rgba(13,18,26,0.85);
-
-        border: 1px solid rgba(255,255,255,0.06);
-
-        text-decoration: none !important;
-
-        transition: 0.25s ease;
-    }
-
-    .source-card:hover {
-        transform: translateX(4px);
-
-        border-color: rgba(72,130,255,0.28);
-
-        background: rgba(18,25,36,0.95);
-
-        box-shadow:
-            0 12px 35px rgba(0,0,0,0.25);
-    }
-
-    .source-top {
-        display: flex;
-
-        justify-content: space-between;
-
-        gap: 20px;
-    }
-
-    .source-number {
-        color: #5e8fff;
-
-        font-size: 9px;
-
-        font-weight: 600;
-
-        letter-spacing: 1.5px;
-
-        text-transform: uppercase;
-    }
-
-    .source-title {
-        color: #dce2eb;
-
-        font-size: 13px;
-
-        font-weight: 500;
-
-        margin: 6px 0;
-    }
-
-    .source-url {
-        color: #8b97a8;
-
-        font-size: 10px;
-
-        word-break: break-all;
-    }
-
-    .source-snippet {
-        color: #818b9a;
-
-        font-size: 11px;
-
-        line-height: 1.6;
-
-        margin-top: 12px;
-
-        padding-top: 12px;
-
-        border-top: 1px solid rgba(255,255,255,0.045);
-    }
-
-
-    /* ========================================================
-       EMPTY STATE
-       ======================================================== */
-
-    .empty-state {
-        padding: 80px 30px;
-
-        text-align: center;
-
-        border-radius: 25px;
-
-        background:
-            radial-gradient(
-                circle at 50% 0%,
-                rgba(73,124,255,0.08),
-                transparent 40%
-            ),
-            rgba(10,14,21,0.75);
-
-        border: 1px solid rgba(255,255,255,0.06);
-    }
-
-    .empty-icon {
-        width: 55px;
-        height: 55px;
-
-        margin: 0 auto 20px;
-
-        border-radius: 17px;
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-
-        background: rgba(75,130,255,0.08);
-
-        border: 1px solid rgba(75,130,255,0.13);
-
-        color: #6190ff;
-
-        font-size: 20px;
-    }
-
-    .empty-title {
-        color: #d8dee8;
-
-        font-size: 16px;
-
-        margin-bottom: 8px;
-    }
-
-    .empty-subtitle {
-        color: #596372;
-
-        font-size: 11px;
-    }
-
-
-    /* ========================================================
-       METRIC ROW
-       ======================================================== */
-
-    .stats-row {
-        display: grid;
-
-        grid-template-columns: repeat(4, 1fr);
-
-        gap: 12px;
-
-        margin-top: 20px;
-    }
-
-    .stat-card {
-        padding: 18px;
-
-        border-radius: 17px;
-
-        background: rgba(255,255,255,0.025);
-
-        border: 1px solid rgba(255,255,255,0.055);
-    }
-
-    .stat-value {
-        color: #e9eef7;
-
-        font-size: 20px;
-
-        font-weight: 500;
-
-        margin-bottom: 5px;
-    }
-
-    .stat-label {
-        color: #9aa6b7;
-
-        font-size: 8px;
-
-        letter-spacing: 1.5px;
-
-        text-transform: uppercase;
-    }
-
-
-    /* ========================================================
-       STREAMLIT CLEANUP
-       ======================================================== */
-
-    .stMarkdown {
-        color: inherit;
-    }
-
-    div[data-testid="stVerticalBlock"] {
-        gap: 0.8rem;
-    }
-
-    footer {
-        visibility: hidden;
-    }
-
-    #MainMenu {
-        visibility: hidden;
-    }
-
-
-    /* ========================================================
-       RESPONSIVE
-       ======================================================== */
-
-    @media (max-width: 900px) {
-
-        .main .block-container {
-            padding: 1rem 1.2rem 4rem 1.2rem;
-        }
-
-        .hero-title {
-            font-size: 32px;
-        }
-
-        .finding-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .stats-row {
-            grid-template-columns: repeat(2, 1fr);
-        }
-    }
-
-
-    /* ========================================================
-       AIPRA UX POLISH
-       ======================================================== */
-
-    .query-card-open {
-        padding-bottom: 16px;
-        border-bottom-left-radius: 10px;
-        border-bottom-right-radius: 10px;
-        border-bottom-color: rgba(91,141,255,0.16);
-    }
-
-    .query-topline {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-    }
-
-    .query-badge {
-        color: #b5caff;
-        background: rgba(79,140,255,0.10);
-        border: 1px solid rgba(79,140,255,0.20);
-        border-radius: 999px;
-        padding: 5px 9px;
-        font-size: 8px;
-        font-weight: 700;
-        letter-spacing: 1.2px;
-        white-space: nowrap;
-    }
-
-    .controls-attached {
-        margin-top: -1px;
-        border-top-left-radius: 10px;
-        border-top-right-radius: 10px;
-        border-bottom: 0;
-        background: rgba(17,23,33,0.92);
-        padding: 17px 20px 7px;
-    }
-
-    .query-footer-note {
-        margin-top: 12px;
-        color: #8794a6;
-        font-size: 10px;
-        line-height: 1.55;
-        text-align: right;
-    }
-
-    .stSelectbox label,
-    .stSlider label {
-        color: #aeb9c8 !important;
-        font-size: 10px !important;
-        font-weight: 600 !important;
-        letter-spacing: .7px !important;
-        text-transform: uppercase !important;
-        margin-bottom: 6px !important;
-    }
-
-    .stTextInput {
-        margin-top: -8px;
-        margin-bottom: 0;
-    }
-
-    .stTextInput > div > div > input {
-        min-height: 62px !important;
-        border-radius: 14px !important;
-        border-color: rgba(121,151,201,0.22) !important;
-        background: rgba(5,9,15,0.96) !important;
-    }
-
-    .stTextInput > div > div > input:hover {
-        border-color: rgba(121,151,201,0.38) !important;
-    }
-
-    .stTextInput > div > div > input::placeholder {
-        color: #8e9bad !important;
-        opacity: 1 !important;
-    }
-
-    /* Brand-aligned neutral blue slider instead of red/coral. */
-    .stSlider [data-baseweb="slider"] [role="slider"] {
-        background: #79a2ff !important;
-        border-color: #79a2ff !important;
-        box-shadow: 0 0 0 3px rgba(121,162,255,0.12) !important;
-    }
-
-    .stSlider [data-baseweb="slider"] > div > div {
-        background: linear-gradient(90deg, #477dff, #82aaff) !important;
-    }
-
-    .stSlider [data-baseweb="slider"] > div > div > div {
-        background: #27354f !important;
-    }
-
-    .stSelectbox [data-baseweb="select"] > div {
-        min-height: 44px !important;
-    }
-
-    .stButton > button {
-        min-height: 48px !important;
-        border-radius: 13px !important;
-    }
-
-    .stButton > button:focus-visible,
-    .stSelectbox [data-baseweb="select"]:focus-within,
-    .stTextInput input:focus-visible {
-        outline: 2px solid rgba(121,162,255,0.7) !important;
-        outline-offset: 2px;
-    }
-
-    .agent-card {
-        min-height: 370px;
-    }
-
-    .agent-subtitle {
-        max-width: 290px;
-    }
-
-    .agent-tasks {
-        max-width: 330px;
-    }
-
-    .workspace {
-        box-shadow:
-            0 35px 110px rgba(0,0,0,0.42),
-            inset 0 1px 0 rgba(255,255,255,0.045);
-    }
-
-    .hero-subtitle {
-        max-width: 690px;
-    }
-
-    @media (max-width: 900px) {
-        .agent-card {
-            min-height: 310px;
-        }
-
-        .query-footer-note {
-            text-align: left;
-        }
-
-        .query-topline {
-            align-items: flex-start;
-        }
-    }
-
-    /* Force AIPRA wordmark size — overrides any earlier rule */
-    .brand-name, .sidebar-logo-text {
-        font-size: 48px !important;
-        font-weight: 800 !important;
-    }
-
-    </style>
-    """,
-    unsafe_allow_html=True
-)
-
-
-# ============================================================
-# SIDEBAR
-# ============================================================
 
 with st.sidebar:
-
-    if st.session_state.get("research_history"):
-        st.markdown("### 📈 Quick Stats")
-        
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("Total Queries", st.session_state.get("total_queries", 0))
-        with col2:
-            st.metric("Level", get_level())
-        
-        total_findings = sum(r.get('findings', 0) for r in st.session_state.get("research_history", []))
-        st.metric("Total Findings", total_findings)
-        
-        if st.button("🗑️ Clear History"):
-            st.session_state.research_history = []
-            st.session_state.total_queries = 0
-            st.rerun()
-
-        if st.session_state.get("research_history"):
-            st.markdown("---")
-            last_query = st.session_state.research_history[-1]['query']
-            if st.button(f"🔄 Reload: {last_query[:40]}..."):
-                st.session_state.last_query = last_query
-                st.rerun()
-        
-        st.markdown("---")
-
-    render_html(
-        f"""
-        <div class="sidebar-logo">
-            <div class="sidebar-logo-icon">{LOGO_HTML}</div>
-            <div class="sidebar-logo-text">AIPRA</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-section">Workspace</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-item active">◈ &nbsp; Research</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-item">⌕ &nbsp; Explore</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-item">◇ &nbsp; Sources</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-item">▥ &nbsp; Analytics</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-section">Recent Research</div>',
-        unsafe_allow_html=True
-    )
-
-    if st.session_state.get("research_history"):
-
-        for entry in reversed(
-            st.session_state.get("research_history", [])[-6:]
-        ):
-
-            render_html(
-                f"""
-                <div class="history-card">
-                    <div class="history-time">
-                        {entry['timestamp']}
-                    </div>
-
-                    <div class="history-query">
-                        {entry['query'][:65]}
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-
+    render_html(f'<div class="sidebar-logo">{LOGO_HTML} AIPRA</div>')
+    st.button("＋  New research", key="new_research", use_container_width=True, on_click=set_question)
+    if st.session_state.favorites:
+        render_html('<div class="side-title">Session favorites</div>')
+        for idx, (question, saved) in enumerate(st.session_state.favorites.items()):
+            st.button(question, key=f"past_saved_{idx}", on_click=set_question,
+                      args=(question, saved), use_container_width=True)
+    render_html(f'<div class="side-title">{icon("history")} Recent research</div>')
+    history = st.session_state.research_history
+    if history:
+        for idx, entry in enumerate(reversed(history[-6:])):
+            label = entry["query"]
+            st.button(label[:56] + ("…" if len(label) > 56 else ""), key=f"past_{idx}",
+                      help=entry["timestamp"], on_click=set_question,
+                      args=(label, entry.get("result")), use_container_width=True)
+        clear_label = "Clear history and favorites" if st.session_state.favorites else "Clear history"
+        st.button(clear_label, key="clear_history", on_click=clear_history)
     else:
+        render_html('<p class="muted">Your recent questions will appear here.</p>')
 
-        render_html(
-            """
-            <div style="
-                color:#8995a6;
-                font-size:11px;
-                padding:10px 5px;
-            ">
-                No research yet.
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-    render_html(
-        '<div class="sidebar-section">Progress</div>',
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        f"""
-        <div class="history-card">
-            <div class="history-time">Research Level</div>
-            <div style="
-                color:#d9e2f1;
-                font-size:13px;
-                margin-top:5px;
-            ">
-                {get_level()}
-            </div>
-
-            <div style="
-                color:#5f6b7a;
-                font-size:10px;
-                margin-top:7px;
-            ">
-                {st.session_state.total_queries} total queries
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    render_html(
-        '<div class="sidebar-section">AI Configuration</div>',
-        unsafe_allow_html=True
-    )
-    current_key = os.getenv("GEMINI_API_KEY", "")
-    gemini_key_input = st.text_input(
-        "Gemini API Key",
-        value=st.session_state.get("gemini_api_key", current_key),
-        type="password",
-        placeholder="AIzaSy...",
-        help="Optional: Add your Gemini API key for generative synthesis. Leave blank for automatic web extraction mode."
-    )
-    if gemini_key_input:
-        st.session_state["gemini_api_key"] = gemini_key_input
-        os.environ["GEMINI_API_KEY"] = gemini_key_input
-        st.caption("🟢 Gemini AI Enabled")
-    else:
-        st.caption("⚡ Evidence Extraction Mode (Active)")
+    total_findings = sum(entry["findings"] for entry in history)
+    render_html(f"""
+        <div class="side-stats">
+            <div class="side-title">Session stats</div>
+            <div>Questions <b>{st.session_state.total_queries}</b></div>
+            <div>Findings <b>{total_findings}</b></div>
+            <div>Level <b>{get_level()}</b></div>
+        </div>""")
+    with st.expander("AI settings"):
+        st.text_input("Gemini API Key", key="gemini_api_key", type="password",
+                      placeholder="Optional session key",
+                      help="Leave blank to use the server configuration. A key entered here applies only to your session.")
+        st.caption("Gemini configured" if get_gemini_api_key() else "Using web excerpts")
 
 
-# ============================================================
-# TOP BAR
-# ============================================================
-
-render_html(
-    f"""
+render_html(f"""
     <div class="topbar">
-
-        <div class="brand">
-
-            <div class="brand-symbol">{LOGO_HTML}</div>
-
-            <div class="brand-name">
-                AIPRA
-            </div>
-
-            <div class="brand-status">
-                ● AI ONLINE
-            </div>
-
-        </div>
-
+        <div class="crumb">{icon("workspace")} <span>Workspace</span><i>/</i><b class="desktop-crumb">Research</b><b class="mobile-crumb">AIPRA</b></div>
         <div class="top-actions">
-
-            <div class="top-pill">
-                v2.0 · Research workspace
-            </div>
-
-            <a href="https://github.com/Priyanshi712/AIPRA/archive/refs/heads/main.zip" target="_blank" class="top-pill" style="text-decoration:none; color:#8cb4ff; border-color:rgba(95,143,255,0.3); background:rgba(95,143,255,0.08); font-weight:500; display:inline-flex; align-items:center; gap:6px;">
-                <span>⬇️</span> Download Code (ZIP)
-            </a>
-
-            <a href="https://github.com/Priyanshi712/AIPRA" target="_blank" class="top-pill" style="text-decoration:none; color:#cfd8e3; border-color:rgba(255,255,255,0.12); display:inline-flex; align-items:center; gap:6px;">
-                <span>⭐</span> GitHub
-            </a>
-
+            <a href="https://github.com/Priyanshi712/AIPRA" target="_blank" rel="noopener noreferrer" aria-label="GitHub">{icon("code")} GitHub</a>
+            <a href="https://github.com/Priyanshi712/AIPRA/archive/refs/heads/main.zip" aria-label="Download code">{icon("download")} <span>Download code</span></a>
         </div>
-
     </div>
-    """,
-    unsafe_allow_html=True
-)
-
-
-# ============================================================
-# HERO
-# ============================================================
-
-render_html(
-    """
     <div class="hero">
-
-        <div class="hero-eyebrow">
-            Autonomous Intelligence Platform
-        </div>
-
-        <div class="hero-title">
-            Research, <span>without the noise.</span>
-        </div>
-
-        <div class="hero-subtitle">
-            A PERSONAL SEARCH ENGINE FOR DEEP, EVIDENCE-BASED INSIGHTS.
-        </div>
-
+        <h1>Research, <span>without the noise.</span></h1>
+        <p>Ask a question and explore the evidence behind the answer.</p>
     </div>
-    """,
-    unsafe_allow_html=True
-)
+""")
 
-
-# ============================================================
-# MAIN WORKSPACE
-# ============================================================
-
-# NOTE:
-# Streamlit widgets are rendered as separate DOM elements. Do not open an
-# HTML <div> in one st.markdown() call and close it after st.columns() or
-# st.text_input(). Each HTML block below is intentionally self-contained.
-
-left, right = st.columns(
-    [1, 1],
-    gap="large"
-)
-
-
-# ============================================================
-# AGENT CARD
-# ============================================================
-
-with left:
-    render_html(
-        f"""
+composer, engine = st.columns([1.62, 1], gap="medium")
+with engine:
+    render_html(f"""
         <div class="agent-card">
-
-            <div class="agent-header">
-
-                <div class="agent-icon">
-                    {LOGO_HTML}
-                </div>
-
-                <div class="agent-status">
-                    <span class="green-dot"></span>
-                    Ready
-                </div>
-
-            </div>
-
-            <div class="agent-title">
-                AIPRA Engine
-            </div>
-
-            <div class="agent-subtitle">
-                Autonomous Research &amp; Intelligence
-            </div>
-
-            <div class="agent-tasks">
-                <span class="agent-task">Planning</span>
-                <span class="agent-task">Web Search</span>
-                <span class="agent-task">Analysis</span>
-                <span class="agent-task">Synthesis</span>
-            </div>
-
+            <div class="engine-heading"><b>AIPRA Engine</b><span><i></i> Ready</span></div>
+            <img class="engine-art" src="{engine_uri}" alt=""/>
+            <div class="engine-steps">Plan <i></i> Search <i></i> Analyze <i></i> Synthesize</div>
             <div class="agent-metrics">
-
-                <div class="metric">
-                    <div class="metric-label">Queries</div>
-                    <div class="metric-value">{st.session_state.total_queries}</div>
-                </div>
-
-                <div class="metric">
-                    <div class="metric-label">Level</div>
-                    <div class="metric-value">{get_level()}</div>
-                </div>
-
-                <div class="metric">
-                    <div class="metric-label">Milestones</div>
-                    <div class="metric-value">{len(st.session_state.milestones)}</div>
-                </div>
-
-            </div>
-
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-# ============================================================
-# QUERY AREA
-# ============================================================
-
-with right:
-    render_html(
-        """
-        <div class="query-card query-card-open">
-            <div class="query-topline">
-                <div class="card-label">NEW RESEARCH</div>
-                <div class="query-badge">READY TO ANALYZE</div>
-            </div>
-
-            <div class="query-title">
-                What would you like to understand?
-            </div>
-
-            <div class="query-hint">
-                Define the question, choose the research depth, and set the evidence target.
+                <div><b>{st.session_state.total_queries}</b>Queries</div>
+                <div><b>{get_level()}</b>Level</div>
+                <div><b>{len(st.session_state.milestones)}</b>Milestones</div>
             </div>
         </div>
-        """,
-        unsafe_allow_html=True
-    )
+    """)
 
+with composer:
+    render_html(f'<div class="query-title">{icon("edit")} New research</div>')
     input_mode = st.radio(
-        "Input method",
-        ["✍️ Type", "🎤 Voice", "📷 Image"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="aipra_input_mode"
+        "Input method", ["✍️ Type", "🎤 Voice", "📷 Image"],
+        format_func=lambda option: option.split(" ", 1)[1], horizontal=True,
+        label_visibility="collapsed", key="aipra_input_mode"
     )
 
     query = ""
@@ -1865,7 +248,7 @@ with right:
 
         query = st.text_input(
             "Research question",
-            placeholder="e.g. What are the most promising approaches to…",
+            placeholder="What would you like to understand?",
             label_visibility="collapsed",
             key="research_question"
         )
@@ -1894,211 +277,40 @@ with right:
             key="research_question_image"
         )
 
-    render_html(
-        """
-        <div class="controls controls-attached">
-            <div class="control-label">RESEARCH CONFIGURATION</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    c1, c2, c3 = st.columns([1.15, 1.15, 0.8], gap="medium")
-
+    c1, c2 = st.columns([1, 1.2], gap="medium")
     with c1:
-        depth = st.selectbox(
-            "Depth",
-            ["Quick", "Standard", "Deep"],
-            index=1,
-            label_visibility="visible"
-        )
-
+        depth = st.selectbox("Research depth", ["Quick", "Standard", "Deep"], index=1)
     with c2:
-        num_sources = st.slider(
-            "Evidence sources",
-            min_value=3,
-            max_value=10,
-            value=6,
-            label_visibility="visible"
-        )
-
-    with c3:
-        search_button = st.button(
-            "ANALYZE  →",
-            use_container_width=True
-        )
-
-    render_html(
-        """
-        <div class="query-footer-note">
-            AIPRA will plan the research, gather evidence, and synthesize the strongest findings.
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
+        num_sources = st.slider("Evidence sources", min_value=3, max_value=10, value=6)
+    search_button = st.button("Analyze  →", key="analyze", type="primary", use_container_width=True)
 
 
-# ============================================================
-# EMPTY STATE
-# ============================================================
+if not query.strip() and input_mode == "✍️ Type":
+    render_html(f'<div class="examples-title">{icon("spark")} Try a question</div>')
+    examples = [
+        "How did Vera Rubin find evidence for dark matter?",
+        "How does RAG reduce AI hallucinations?",
+        "Why do leaves change color in autumn?",
+    ]
+    for i, (column, example) in enumerate(zip(st.columns(3, gap="small"), examples)):
+        column.button(example, key=f"example_{i}", use_container_width=True,
+                      on_click=set_question, args=(example,))
 
-if not query and st.session_state.last_result is None:
-
-    render_html(
-        """
-        <div class="empty-state">
-
-            <div class="empty-icon">
-                ◇
-            </div>
-
-            <div class="empty-title">
-                Your research workspace is ready
-            </div>
-
-            <div class="empty-subtitle">
-                Enter a research question above to activate the agent.
-            </div>
-
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-# ============================================================
-# RESEARCH EXECUTION
-# ============================================================
 
 if search_button:
-
     if not query.strip():
-
         st.warning("Please enter a research question first.")
-
     else:
-
         st.session_state.last_result = None
-
-        progress_placeholder = st.empty()
-
         start_time = time.time()
-
-        stages = [
-            (
-                "Planning",
-                "Building research strategy",
-                25
-            ),
-            (
-                "Gathering",
-                "Collecting relevant sources",
-                55
-            ),
-            (
-                "Analyzing",
-                "Synthesizing evidence",
-                80
-            )
-        ]
-
-        for stage, description, progress in stages:
-
-            render_html(
-                f"""
-                <div class="thinking-card">
-
-                    <div class="thinking-header">
-
-                        <span class="green-dot"></span>
-
-                        <strong>
-                            AIPRA Engine
-                        </strong>
-
-                        <span style="color:#9aa6b7;">
-                            {stage}
-                        </span>
-
-                    </div>
-
-                    <div class="thinking-text">
-                        {description}...
-                    </div>
-
-                    <div class="progress-wrap">
-
-                        <div
-                            class="progress-fill"
-                            style="width:{progress}%"
-                        ></div>
-
-                    </div>
-
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-
-            time.sleep(0.35)
-
         try:
-
-            result = run_research_agent(
-                query,
-                depth=depth,
-                num_sources=num_sources
-            )
-
+            with st.spinner("Searching sources and checking the evidence…"):
+                result = run_research_agent(query, depth=depth, num_sources=num_sources)
         except Exception as e:
-
-            progress_placeholder.empty()
-
             st.error(f"Research failed: {e}")
-
             st.stop()
 
-        elapsed = time.time() - start_time
-
-        render_html(
-            f"""
-            <div class="thinking-card">
-
-                <div class="thinking-header">
-
-                    <span class="green-dot"></span>
-
-                    <strong>
-                        Research complete
-                    </strong>
-
-                    <span style="color:#9aa6b7;">
-                        {format_time(elapsed)}
-                    </span>
-
-                </div>
-
-                <div class="thinking-text">
-                    {"Insufficient verified information." if result.get("insufficient_evidence") else "Evidence synthesized successfully."}
-                </div>
-
-                <div class="progress-wrap">
-
-                    <div
-                        class="progress-fill"
-                        style="width:100%"
-                    ></div>
-
-                </div>
-
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        time.sleep(0.4)
-
-        progress_placeholder.empty()
+        result["elapsed"] = format_time(time.time() - start_time)
 
         st.session_state.last_result = result
         st.session_state.last_query = result["query"]
@@ -2134,20 +346,24 @@ if search_button:
 
         st.session_state.research_history.append(
             {
-                "query": query,
+                "query": query.strip(),
+                "result": result,
                 "timestamp": datetime.now().strftime(
                     "%d %b, %H:%M"
                 ),
                 "findings": len(findings)
             }
         )
+        if len(st.session_state.research_history) > 6:
+            st.session_state.research_history[-7].pop("result", None)
+        st.rerun()
 
 
 # ============================================================
 # DISPLAY RESULTS
 # ============================================================
 
-if st.session_state.last_result is not None:
+if st.session_state.last_result is not None and query.strip() == st.session_state.last_result["query"]:
 
     result = st.session_state.last_result
 
@@ -2161,7 +377,9 @@ if st.session_state.last_result is not None:
     detailed_analysis = result.get("detailed_analysis", "")
     source_comparison = result.get("source_comparison", "")
     conclusion = result.get("conclusion", "")
-    full_report = result.get("report", "")
+    elapsed = result.get("elapsed")
+    target = result.get("source_target", num_sources)
+    source_count = f"{len(sources)} of {target}" if target != len(sources) else str(len(sources))
 
     # Helper to style paragraphs and interactive citations
     def format_synthesis_html(text: str, sources_list: list) -> str:
@@ -2195,13 +413,12 @@ if st.session_state.last_result is not None:
         <div class="results-header">
 
             <div class="results-title">
-                Research Output
+                Research output
             </div>
 
             <div class="results-count">
-                {len(findings)} findings ·
-                {len(sources)} sources ·
-                {result["depth"]}
+                {len(findings)} {"finding" if len(findings) == 1 else "findings"} &middot;
+                {source_count} sources &middot; {result["depth"]}{" &middot; " + elapsed if elapsed else ""}
             </div>
 
         </div>
@@ -2214,6 +431,12 @@ if st.session_state.last_result is not None:
     # --------------------------------------------------------
 
     formatted_summary = format_synthesis_html(summary, sources)
+    answer_label = {
+        "gemini": "Answer from Gemini",
+        "search": "Search summary",
+        "excerpts": "Source excerpt",
+        "insufficient": "Evidence check",
+    }.get(result.get("method"), "Executive Synthesis")
 
     render_html(
         f"""
@@ -2234,7 +457,7 @@ if st.session_state.last_result is not None:
             </div>
 
             <div class="summary-query">
-                Executive Synthesis
+                {answer_label}
             </div>
 
             <div class="summary-text" style="color:#cbd2dc; font-size:14.5px;">
@@ -2247,85 +470,12 @@ if st.session_state.last_result is not None:
     )
 
     # --------------------------------------------------------
-    # METRICS ROW
-    # --------------------------------------------------------
-
-    render_html(
-        f"""
-        <div class="stats-row">
-
-            <div class="stat-card">
-                <div class="stat-value">
-                    {len(findings)}
-                </div>
-
-                <div class="stat-label">
-                    Key Findings
-                </div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-value">
-                    {len(sources)}
-                </div>
-
-                <div class="stat-label">
-                    Verified Sources
-                </div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-value">
-                    {result["depth"]}
-                </div>
-
-                <div class="stat-label">
-                    Research Depth
-                </div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-value">
-                    {result.get("source_target", num_sources)}
-                </div>
-
-                <div class="stat-label">
-                    Source Target
-                </div>
-            </div>
-
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    # --------------------------------------------------------
     # KEY FINDINGS
     # --------------------------------------------------------
 
-    render_html(
-        """
-        <div class="results-header">
-
-            <div class="results-title">
-                Key Findings
-            </div>
-
-            <div class="results-count">
-                Synthesized Insights
-            </div>
-
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
     if findings:
-
-        render_html(
-            '<div class="finding-grid">',
-            unsafe_allow_html=True
-        )
+        label = "Source excerpts" if result.get("method") in ("search", "excerpts") else "Key findings"
+        render_html(f'<div class="results-header"><div class="results-title">{label}</div></div>')
 
         for i, finding in enumerate(findings, 1):
 
@@ -2346,20 +496,15 @@ if st.session_state.last_result is not None:
                 unsafe_allow_html=True
             )
 
-        render_html(
-            "</div>",
-            unsafe_allow_html=True
-        )
-
-    else:
+    elif sources:
         render_html(
             """
             <div class="summary-card" style="border-left: 3px solid #ffaa44; margin-bottom:25px;">
                 <div style="color:#ffaa44; font-weight:600; font-size:14px; margin-bottom:6px;">
-                    No Distinct Key Findings Isolated
+                    No additional findings
                 </div>
                 <div style="color:#9aa6b7; font-size:13px; line-height:1.6;">
-                    The retrieved evidence sources did not contain enough isolated structured points to generate individual finding cards. Review the Executive Synthesis above or expand the Detailed Analysis below.
+                    See the answer above and the sources below for the available evidence.
                 </div>
             </div>
             """,
@@ -2370,23 +515,16 @@ if st.session_state.last_result is not None:
     # DETAILED ANALYSIS & CROSS-SOURCE PERSPECTIVES (EXPANDABLE)
     # --------------------------------------------------------
 
-    with st.expander("📖 Detailed Analysis, Perspectives & Limitations", expanded=(result["depth"] in ("Deep", "Deep Analysis"))):
-        
-        if detailed_analysis and detailed_analysis != summary:
-            st.markdown("### Thematic Analysis")
-            st.markdown(detailed_analysis)
-            st.markdown("---")
-        
-        if source_comparison:
-            st.markdown("### Cross-Source Comparison & Evidential Limits")
-            st.markdown(source_comparison)
-            st.markdown("---")
-            
-        if conclusion:
-            st.markdown("### Concluding Assessment")
-            st.markdown(conclusion)
-
-    st.markdown("<div style='height:15px;'></div>", unsafe_allow_html=True)
+    if sources and (detailed_analysis or source_comparison or conclusion != summary):
+        with st.expander("Evidence and limitations", expanded=result["depth"] in ("Deep", "Deep Analysis")):
+            if detailed_analysis and detailed_analysis != summary:
+                st.markdown(detailed_analysis)
+            if source_comparison:
+                st.markdown("### Source comparison")
+                st.markdown(source_comparison)
+            if conclusion and conclusion != summary:
+                st.markdown("### Conclusion")
+                st.markdown(conclusion)
 
     # --------------------------------------------------------
     # ACTION CONTROLS & EXPORT
@@ -2395,7 +533,7 @@ if st.session_state.last_result is not None:
     col1, col2, col3 = st.columns(3)
     
     with col1:
-        if st.button("📋 Copy Results", use_container_width=True):
+        if st.button("View text to copy", use_container_width=True):
             clean_findings_text = "\n".join(
                 f"{i}. " + re.sub(r"<.*?>", "", str(f))
                 for i, f in enumerate(findings, 1)
@@ -2428,7 +566,6 @@ if st.session_state.last_result is not None:
 {clean_sources_text}
 """
             st.code(export_doc, language="markdown")
-            st.success("✅ Complete research brief generated above!")
 
     with col2:
         clean_findings_text = "\n".join(
@@ -2459,11 +596,11 @@ if st.session_state.last_result is not None:
 ## Conclusion
 {conclusion}
 
-## Verified Sources
+## Sources
 {clean_sources_text}
 """
         st.download_button(
-            label="📊 Download Report (.md)",
+            label="Download report (.md)",
             data=download_doc,
             file_name=f"AIPRA_Research_{datetime.now().strftime('%Y%m%d_%H%M')}.md",
             mime="text/markdown",
@@ -2471,8 +608,10 @@ if st.session_state.last_result is not None:
         )
 
     with col3:
-        if st.button("⭐ Save to Favorites", use_container_width=True):
-            st.success("Research saved to session history!")
+        saved = result["query"] in st.session_state.favorites
+        st.button("Remove favorite" if saved else "☆ Add favorite", key="favorite",
+                  help="Favorites last for this session.", on_click=toggle_favorite,
+                  args=(result,), use_container_width=True)
 
     # --------------------------------------------------------
     # EVIDENCE & RESEARCH SOURCES
@@ -2485,12 +624,10 @@ if st.session_state.last_result is not None:
             <div class="results-header" style="margin-top:30px;">
 
                 <div class="results-title">
-                    Evidence & Sources
+                    Evidence & sources
                 </div>
 
-                <div class="results-count">
-                    Verified Citations
-                </div>
+
 
             </div>
             """,
@@ -2511,7 +648,7 @@ if st.session_state.last_result is not None:
                 domain = "Web Source"
 
             badge_html = (
-                '<span style="background:rgba(40,200,100,0.15); color:#48d28a; font-size:10px; padding:2px 8px; border-radius:6px; border:1px solid rgba(40,200,100,0.25); font-weight:600; margin-left:8px;">PAGE VERIFIED</span>'
+                '<span style="background:rgba(40,200,100,0.15); color:#48d28a; font-size:10px; padding:2px 8px; border-radius:6px; border:1px solid rgba(40,200,100,0.25); font-weight:600; margin-left:8px;">PAGE EXCERPT</span>'
                 if is_extracted
                 else '<span style="background:rgba(255,255,255,0.06); color:#8c99aa; font-size:10px; padding:2px 8px; border-radius:6px; margin-left:8px;">SEARCH SNIPPET</span>'
             )
@@ -2566,25 +703,4 @@ if st.session_state.last_result is not None:
 # FOOTER
 # ============================================================
 
-render_html(
-    """
-    <div style="
-        text-align:center;
-        margin-top:48px;
-        padding-top:20px;
-        border-top:1px solid rgba(255,255,255,0.045);
-        color:#778396;
-        font-size:9px;
-        letter-spacing:1.5px;
-        text-transform:uppercase;
-    ">
-        AIPRA · Autonomous Intelligence Platform · Research powered by AI
-        <div style="margin-top:10px; display:flex; gap:16px; justify-content:center; text-transform:none; letter-spacing:normal;">
-            <a href="https://github.com/Priyanshi712/AIPRA/archive/refs/heads/main.zip" target="_blank" style="color:#6c8db5; text-decoration:none; font-size:11px;">⬇️ Download Source Code (.zip)</a>
-            <span style="color:#3a4659;">•</span>
-            <a href="https://github.com/Priyanshi712/AIPRA" target="_blank" style="color:#6c8db5; text-decoration:none; font-size:11px;">⭐ View on GitHub</a>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+render_html('<div class="workspace-foot">AIPRA &nbsp;·&nbsp; Check the linked sources before relying on an answer.</div>')

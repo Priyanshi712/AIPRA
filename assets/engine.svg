@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" fill="none">
+  <defs>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2=".6">
+      <stop stop-color="#a4deff"/><stop offset=".46" stop-color="#5789ff"/><stop offset=".8" stop-color="#79ceff"/><stop offset="1" stop-color="#667aff"/>
+    </linearGradient>
+    <radialGradient id="core" cx=".39" cy=".23" r=".8">
+      <stop stop-color="#85ccff" stop-opacity=".38"/><stop offset=".6" stop-color="#3463e7" stop-opacity=".15"/><stop offset="1" stop-color="#0e286d" stop-opacity=".52"/>
+    </radialGradient>
+    <radialGradient id="glow"><stop stop-color="#9de7ff"/><stop offset="1" stop-color="#4385ff" stop-opacity="0"/></radialGradient>
+    <g id="node"><circle r="10" fill="url(#glow)"/><circle r="2.3" fill="#e0f8ff"/></g>
+    <path id="loop" d="M-91 0C-71-80 67-123 89-14S-102 80-91 0Z"/>
+    <g id="ribbon" stroke="url(#wave)" stroke-width=".78">
+      <use href="#loop" transform="rotate(0) scale(1 1)"/>
+      <use href="#loop" transform="rotate(3) scale(1 0.971)"/>
+      <use href="#loop" transform="rotate(6) scale(1 0.942)"/>
+      <use href="#loop" transform="rotate(9) scale(1 0.913)"/>
+      <use href="#loop" transform="rotate(12) scale(1 0.884)"/>
+      <use href="#loop" transform="rotate(15) scale(1 0.855)"/>
+      <use href="#loop" transform="rotate(18) scale(1 0.826)"/>
+      <use href="#loop" transform="rotate(21) scale(1 0.7969999999999999)"/>
+      <use href="#loop" transform="rotate(24) scale(1 0.768)"/>
+      <use href="#loop" transform="rotate(27) scale(1 0.739)"/>
+      <use href="#loop" transform="rotate(30) scale(1 0.71)"/>
+      <use href="#loop" transform="rotate(33) scale(1 0.681)"/>
+      <use href="#loop" transform="rotate(36) scale(1 0.6519999999999999)"/>
+      <use href="#loop" transform="rotate(39) scale(1 0.623)"/>
+      <use href="#loop" transform="rotate(42) scale(1 0.594)"/>
+      <use href="#loop" transform="rotate(45) scale(1 0.565)"/>
+      <use href="#loop" transform="rotate(48) scale(1 0.536)"/>
+      <use href="#loop" transform="rotate(51) scale(1 0.5069999999999999)"/>
+      <use href="#loop" transform="rotate(54) scale(1 0.478)"/>
+      <use href="#loop" transform="rotate(57) scale(1 0.44899999999999995)"/>
+    </g>
+  </defs>
+  <g transform="translate(180,110)">
+    <circle r="103" stroke="#80b9fc" stroke-opacity=".24" stroke-dasharray="1 5"/>
+    <circle r="89" fill="url(#core)" stroke="#81b6ff" stroke-opacity=".5"/>
+    <ellipse rx="158" ry="52" transform="rotate(-15)" stroke="#7bb8ff" stroke-opacity=".42"/>
+    <ellipse rx="143" ry="63" transform="rotate(23)" stroke="#6094eb" stroke-opacity=".32" stroke-dasharray="3 5"/>
+    <use href="#ribbon" opacity=".5" transform="rotate(115)"/>
+    <use href="#ribbon" opacity=".66" transform="rotate(-46)"/>
+    <use href="#ribbon" opacity=".8" transform="rotate(18)"/>
+    <use href="#node" x="-151" y="26"/><use href="#node" x="106" y="-68"/>
+    <use href="#node" x="-57" y="-68"/><use href="#node" x="51" y="72"/>
+    <use href="#node" x="-21" y="8"/><use href="#node" x="124" y="62"/>
+    <g fill="#85bcff">
+    <circle cx="-166.0" cy="-95.0" r="0.4" opacity="0.18"/>
+    <circle cx="13.3" cy="-11.3" r="0.62" opacity="0.32999999999999996"/>
+    <circle cx="-142.3" cy="72.4" r="0.8400000000000001" opacity="0.48"/>
+    <circle cx="37.0" cy="-32.8" r="1.06" opacity="0.6299999999999999"/>
+    <circle cx="-118.6" cy="50.9" r="0.4" opacity="0.78"/>
+    <circle cx="60.7" cy="-54.4" r="0.62" opacity="0.18"/>
+    <circle cx="-95.0" cy="29.3" r="0.8400000000000001" opacity="0.32999999999999996"/>
+    <circle cx="84.4" cy="-76.0" r="1.06" opacity="0.48"/>
+    <circle cx="-71.3" cy="7.8" r="0.4" opacity="0.6299999999999999"/>
+    <circle cx="108.1" cy="91.5" r="0.62" opacity="0.78"/>
+    <circle cx="-47.6" cy="-13.8" r="0.8400000000000001" opacity="0.18"/>
+    <circle cx="131.7" cy="69.9" r="1.06" opacity="0.32999999999999996"/>
+    <circle cx="-23.9" cy="-35.4" r="0.4" opacity="0.48"/>
+    <circle cx="155.4" cy="48.4" r="0.62" opacity="0.6299999999999999"/>
+    <circle cx="-0.2" cy="-56.9" r="0.8400000000000001" opacity="0.78"/>
+    <circle cx="-155.9" cy="26.8" r="1.06" opacity="0.18"/>
+    <circle cx="23.4" cy="-78.5" r="0.4" opacity="0.32999999999999996"/>
+    <circle cx="-132.2" cy="5.2" r="0.62" opacity="0.48"/>
+    <circle cx="47.1" cy="89.0" r="0.8400000000000001" opacity="0.6299999999999999"/>
+    <circle cx="-108.5" cy="-16.3" r="1.06" opacity="0.78"/>
+    <circle cx="70.8" cy="67.4" r="0.4" opacity="0.18"/>
+    <circle cx="-84.9" cy="-37.9" r="0.62" opacity="0.32999999999999996"/>
+    <circle cx="94.5" cy="45.8" r="0.8400000000000001" opacity="0.48"/>
+    <circle cx="-61.2" cy="-59.4" r="1.06" opacity="0.6299999999999999"/>
+    <circle cx="118.2" cy="24.3" r="0.4" opacity="0.78"/>
+    <circle cx="-37.5" cy="-81.0" r="0.62" opacity="0.18"/>
+    <circle cx="141.8" cy="2.7" r="0.8400000000000001" opacity="0.32999999999999996"/>
+    <circle cx="-13.8" cy="86.4" r="1.06" opacity="0.48"/>
+    <circle cx="165.5" cy="-18.8" r="0.4" opacity="0.6299999999999999"/>
+    <circle cx="9.9" cy="64.9" r="0.62" opacity="0.78"/>
+    <circle cx="-145.8" cy="-40.4" r="0.8400000000000001" opacity="0.18"/>
+    <circle cx="33.5" cy="43.3" r="1.06" opacity="0.32999999999999996"/>
+    <circle cx="-122.1" cy="-62.0" r="0.4" opacity="0.48"/>
+    <circle cx="57.2" cy="21.8" r="0.62" opacity="0.6299999999999999"/>
+    <circle cx="-98.4" cy="-83.5" r="0.8400000000000001" opacity="0.78"/>
+    <circle cx="80.9" cy="0.2" r="1.06" opacity="0.18"/>
+    <circle cx="-74.8" cy="83.9" r="0.4" opacity="0.32999999999999996"/>
+    <circle cx="104.6" cy="-21.4" r="0.62" opacity="0.48"/>
+    <circle cx="-51.1" cy="62.4" r="0.8400000000000001" opacity="0.6299999999999999"/>
+    <circle cx="128.3" cy="-42.9" r="1.06" opacity="0.78"/>
+    <circle cx="-27.4" cy="40.8" r="0.4" opacity="0.18"/>
+    <circle cx="151.9" cy="-64.5" r="0.62" opacity="0.32999999999999996"/>
+    <circle cx="-3.7" cy="19.2" r="0.8400000000000001" opacity="0.48"/>
+    <circle cx="-159.4" cy="-86.0" r="1.06" opacity="0.6299999999999999"/>
+    <circle cx="20.0" cy="-2.3" r="0.4" opacity="0.78"/>
+    <circle cx="-135.7" cy="81.4" r="0.62" opacity="0.18"/>
+    <circle cx="43.6" cy="-23.9" r="0.8400000000000001" opacity="0.32999999999999996"/>
+    <circle cx="-112.0" cy="59.8" r="1.06" opacity="0.48"/>
+    <circle cx="67.3" cy="-45.4" r="0.4" opacity="0.6299999999999999"/>
+    <circle cx="-88.3" cy="38.3" r="0.62" opacity="0.78"/>
+    <circle cx="91.0" cy="-67.0" r="0.8400000000000001" opacity="0.18"/>
+    <circle cx="-64.7" cy="16.7" r="1.06" opacity="0.32999999999999996"/>
+    <circle cx="114.7" cy="-88.6" r="0.4" opacity="0.48"/>
+    <circle cx="-41.0" cy="-4.8" r="0.62" opacity="0.6299999999999999"/>
+    <circle cx="138.4" cy="78.9" r="0.8400000000000001" opacity="0.78"/>
+    <circle cx="-17.3" cy="-26.4" r="1.06" opacity="0.18"/>
+    <circle cx="162.0" cy="57.3" r="0.4" opacity="0.32999999999999996"/>
+    <circle cx="6.4" cy="-48.0" r="0.62" opacity="0.48"/>
+    <circle cx="-149.3" cy="35.8" r="0.8400000000000001" opacity="0.6299999999999999"/>
+    <circle cx="30.1" cy="-69.5" r="1.06" opacity="0.78"/>
+    <circle cx="-125.6" cy="14.2" r="0.4" opacity="0.18"/>
+    <circle cx="53.7" cy="-91.1" r="0.62" opacity="0.32999999999999996"/>
+    </g>
+  </g>
+</svg>
