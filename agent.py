@@ -5,15 +5,15 @@ Coordinates research planning, searching, and analysis
 """
 
 import asyncio
-import re
 from itertools import chain, zip_longest
 from typing import Dict, List, Any
-from evidence import matching_passage, researcher_subject
+from evidence import (SUMMARY_WORDS, excerpt_answer, matching_passage, rank_sources,
+                      researcher_subject, supported_statements)
 from llm import GeminiError, create_research_plan, analyze_sources
 from search import get_search_engine
 
 
-def select_sources(batches: list, limit: int) -> list:
+def select_sources(batches: list, limit: int, question: str = "", *, researcher=False) -> list:
     """Interleave search rankings, discarding duplicates and empty evidence."""
     sources = []
     seen_urls = set()
@@ -26,9 +26,15 @@ def select_sources(batches: list, limit: int) -> list:
             continue
         seen_urls.add(url)
         sources.append({"url": url, "title": item.get("title") or url, "snippet": snippet})
-        if len(sources) == limit:
-            break
-    return sources
+    return rank_sources(sources, question, limit, researcher=researcher)
+
+
+def insufficient(subject: str) -> dict:
+    return {"summary": f"Insufficient verified information. {subject}", "findings": []}
+
+
+def finding_limit(depth: str) -> int:
+    return {"Quick": 1, "Standard": 3, "Deep": 5}.get(depth, 3)
 
 
 async def run_research_agent_async(question: str, depth: str = "Standard", num_sources: int = 6) -> Dict[str, Any]:
@@ -62,27 +68,21 @@ async def run_research_agent_async(question: str, depth: str = "Standard", num_s
             passage = matching_passage(hit, name, topic)
             if passage:
                 matches.append({**hit, "snippet": passage})
-        sources = select_sources([matches], num_sources)
+        sources = select_sources([matches], num_sources, question, researcher=True)
         if not sources:
-            answer = {
-                "summary": (
-                    f"Insufficient verified information. I couldn't find a source linking "
-                    f"{name} to the subject of your question. "
-                    "Check the spelling or provide an affiliation or paper title."
-                ),
-                "findings": [],
-            }
+            answer = insufficient(f"I couldn't link {name} to this topic. Check the name or provide a paper title.")
         else:
             try:
                 answer = analyze_sources(question, sources, depth)
             except GeminiError:
-                # Keep each excerpt traceable to its own displayed source.
-                excerpts = [f'“{s["snippet"]}” [{i}]' for i, s in enumerate(sources, 1)]
-                answer = {"summary": excerpts[0], "findings": excerpts[1:6]}
+                answer = excerpt_answer(question, sources, finding_limit(depth))
+                if not answer:
+                    answer = insufficient(f"I couldn't confirm a contribution by {name}.")
+                    sources = []
     else:
         answer, sources, queries = research_topic(engine, question, depth, query_count, num_sources)
 
-    summary, findings = answer["summary"], answer["findings"]
+    summary, findings = answer["summary"], answer["findings"][:finding_limit(depth)]
     report = "## Executive Summary\n" + summary + "\n\n## Key Findings\n"
     report += "\n".join(f"- {finding}" for finding in findings)
     return {
@@ -110,9 +110,9 @@ def research_topic(engine, question, depth, query_count, num_sources):
             batches.append(engine.search(query, num_sources))
         except RuntimeError:
             continue
-    sources = select_sources(batches, num_sources)
+    sources = select_sources(batches, num_sources, question)
     if not sources:
-        raise RuntimeError("No usable web sources were returned. Check your search API key and connection.")
+        return insufficient("No retrieved source matched this question closely enough."), [], queries
 
     if gemini_error is None:
         try:
@@ -120,14 +120,17 @@ def research_topic(engine, question, depth, query_count, num_sources):
         except GeminiError as error:
             gemini_error = error
     if gemini_error is not None:
-        if not direct_answer.strip():
-            raise RuntimeError(f"{gemini_error} Search returned no alternative answer.") from None
-        # Keep the answer and its original evidence together, including when
-        # a secondary search turned up different results.
-        sources = select_sources([primary], num_sources)
-        if not sources:
-            raise RuntimeError("The search answer had no usable supporting sources.")
-        answer = split_search_answer(direct_answer)
+        primary_sources = select_sources([primary], num_sources, question)
+        statements = supported_statements(direct_answer, primary_sources)
+        if statements:
+            sources = primary_sources
+            answer = short_answer(statements)
+            if depth != "Quick" and not answer["findings"]:
+                answer = excerpt_answer(question, sources, finding_limit(depth), answer["summary"])
+        else:
+            answer = excerpt_answer(question, sources, finding_limit(depth))
+            if not answer:
+                return insufficient("I couldn't substantiate an answer from the returned sources."), [], queries
 
     return answer, sources, queries
 
@@ -139,13 +142,13 @@ def run_research_agent(question: str, depth: str = "Standard", num_sources: int 
     return asyncio.run(run_research_agent_async(question, depth, num_sources))
 
 
-def split_search_answer(text: str) -> dict:
-    """Display the direct response first and keep supporting sentences intact."""
-    sentences = re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z0-9])|\n+", text.strip())
-    parts = [part.strip() for part in sentences if part.strip()]
-    if len(parts) > 6:
-        parts[5:] = [" ".join(parts[5:])]
-    return {"summary": parts[0], "findings": parts[1:]}
+def short_answer(statements: list[str]) -> dict:
+    """Keep a short explanation together, moving further detail into findings."""
+    parts = list(dict.fromkeys(statements))
+    count = 1
+    while count < min(3, len(parts)) and len(" ".join(parts[:count + 1]).split()) <= SUMMARY_WORDS:
+        count += 1
+    return {"summary": " ".join(parts[:count]), "findings": parts[count:]}
 
 
 def validate_research_result(result: Dict[str, Any]) -> bool:

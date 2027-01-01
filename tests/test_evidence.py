@@ -2,8 +2,8 @@ import unittest
 from unittest.mock import patch
 
 import agent
-from evidence import researcher_subject
-from llm import GeminiError
+from evidence import SUMMARY_WORDS, researcher_subject, supported_statements
+from llm import GeminiError, citation_supported
 from search import SearchEngine
 
 
@@ -67,6 +67,60 @@ class ResearchEvidenceTests(unittest.TestCase):
         for question in (QUESTION, "What contributions has Dr. Zorvian Kelmora made to neural astrophysics?",
                          "What are Zorvian Kelmora's contributions to neural astrophysics?"):
             self.assertEqual(researcher_subject(question), ("Zorvian Kelmora", {"neural", "astrophysics"}))
+
+    def test_prefers_institutional_evidence_and_removes_reposts(self):
+        passage = "Vera Rubin measured galaxy rotation rates to study dark matter."
+        self.engine.search.return_value = [
+            dict(hit("Vera Rubin", passage), url="https://www.instagram.com/posts/1"),
+            dict(hit("Vera Rubin", passage), url="https://example.org/copy"),
+            dict(hit("Vera Rubin", passage), url="https://physics.example.edu/rubin"),
+            hit("Vera Rubin", "# Vera Rubin discovered dark matter in galaxies.", 4),
+        ]
+        self.synthesize.side_effect = GeminiError("Unavailable")
+        result = agent.run_research_agent("What did Vera Rubin discover about dark matter?")
+        self.assertEqual([s["url"] for s in result["sources"]], ["https://physics.example.edu/rubin"])
+        self.assertIn(passage, result["summary"])
+
+    def test_irrelevant_results_do_not_support_a_provider_answer(self):
+        self.engine.search_with_answer.return_value = (
+            [hit("Computers", "A laptop can be used for research.")],
+            "Yeast causes bread to rise.",
+        )
+        result = agent.run_research_agent("Why does yeast make bread rise?", depth="Quick")
+        self.assertTrue(result["insufficient_evidence"])
+        self.synthesize.assert_not_called()
+
+    def test_citation_checks_are_per_sentence(self):
+        sources = [hit("Flight", "The observatory opened in 2018."),
+                   hit("Memory", "The laptop has 16 GB of RAM.")]
+        self.assertTrue(citation_supported("The observatory opened in 2018 [1].", sources))
+        for text in ("The observatory opened in 2018 [3].", "The observatory opened in 2020 [1].",
+                     "The observatory opened in 2018 [2]. The laptop has 16 GB of RAM [1].",
+                     "The observatory opened in 2018 [1]. The laptop has 16 GB of RAM."):
+            self.assertFalse(citation_supported(text, sources))
+
+    def test_grouped_citations_are_checked_per_sentence(self):
+        sources = [hit("A", "The observatory opened in 2018."),
+                   hit("B", "The observatory opened in 2018 after years of planning.")]
+        for refs in ("[1, 2]", "[2,1]", "[1] [2]"):
+            self.assertTrue(citation_supported(f"The observatory opened in 2018 {refs}.", sources))
+        for refs in ("[1, 3]", "[0, 1]", "[1, nope]", "[1,]", "[1, 2]]"):
+            self.assertFalse(citation_supported(f"The observatory opened in 2018 {refs}.", sources))
+        self.assertFalse(citation_supported("The observatory opened in 2019 [1, 2].", sources))
+        self.assertFalse(citation_supported("The observatory opened in 2018 [1, 2]. It closed in 2019.", sources))
+
+    def test_negative_evidence_cannot_back_a_positive_claim(self):
+        sources = [hit("Trial", "The trial ended. The treatment did not improve sleep.")]
+        self.assertFalse(supported_statements("The treatment improved sleep.", sources))
+
+    def test_short_answer_preserves_complete_sentences(self):
+        first = "Fermentation produces carbon dioxide."
+        second = "Gas trapped in the dough makes it rise."
+        detail = "Additional evidence " * 30 + "appears here."
+        answer = agent.short_answer([first, second, first, detail])
+        self.assertEqual(answer["summary"], first + " " + second)
+        self.assertLessEqual(len(answer["summary"].split()), SUMMARY_WORDS)
+        self.assertEqual(answer["findings"], [detail])
 
     def test_empty_search_is_distinct_from_search_outage(self):
         engine = SearchEngine()
