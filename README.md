@@ -35,6 +35,8 @@ pip install -r requirements.txt
 Create a `.env` file or export environment variables:
 ```bash
 GEMINI_API_KEY="your-gemini-key"
+GEMINI_MODEL="gemini-3.5-flash-lite"
+TAVILY_API_KEY="your-tavily-key"
 SERPER_API_KEY="your-serper-key" # optional
 ```
 *Note: AIPRA includes automatic zero-key fallbacks (DuckDuckGo + Wikipedia + extractive synthesis) if no API keys are provided.*
@@ -55,6 +57,8 @@ streamlit run app.py
 4. Under **Advanced settings > Secrets**, you can optionally add your API keys:
    ```toml
    GEMINI_API_KEY = "your_api_key_here"
+   GEMINI_MODEL = "gemini-3.5-flash-lite"
+   TAVILY_API_KEY = "your_tavily_key_here"
    SERPER_API_KEY = "your_serper_key_here"
    ```
 5. Click **Deploy!**
@@ -65,11 +69,12 @@ streamlit run app.py
 AIPRA/
 ├── app.py            # Streamlit dashboard and user interface
 ├── agent.py          # Research agent orchestration & execution flow
-├── search.py         # Multi-strategy search engine (Serper, Google, DuckDuckGo, Wikipedia)
+├── evidence.py       # Source ranking and evidence checks
+├── search.py         # Multi-strategy search engine (Tavily, Serper, Google, DuckDuckGo, Wikipedia)
 ├── llm.py            # AI planning & synthesis (Gemini API with heuristic fallbacks)
 ├── Voice_Input.py    # Microphone recording and voice-to-text
 ├── Image_input.py    # Image upload and OCR text extraction
 ├── requirements.txt  # Python package dependencies
 ├── packages.txt      # Debian system packages for Streamlit Cloud (tesseract, ffmpeg)
 └── README.md         # Documentation and setup guide
-```
+```

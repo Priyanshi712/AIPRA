@@ -14,7 +14,7 @@ from typing import List, Dict, Any
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-load_dotenv()
+load_dotenv(encoding="utf-8-sig")
 
 
 def get_env_or_secret(key: str, default: str = "") -> str:
@@ -37,11 +37,40 @@ class SearchEngine:
     
     def __init__(self):
         """Initialize search engines"""
+        self.tavily_api_key = get_env_or_secret("TAVILY_API_KEY")
         self.serper_api_key = get_env_or_secret("SERPER_API_KEY")
         self.google_api_key = get_env_or_secret("GOOGLE_API_KEY")
         self.google_cse_id = get_env_or_secret("GOOGLE_CSE_ID")
         self.timeout = 10
     
+    def search_with_tavily(self, query: str, count: int, answer_mode: str | bool):
+        """Keep the generated answer paired with the exact search that produced it."""
+        if not self.tavily_api_key:
+            return None
+        try:
+            response = requests.post(
+                "https://api.tavily.com/search",
+                headers={"Authorization": f"Bearer {self.tavily_api_key}"},
+                json={"query": query, "max_results": count, "include_answer": answer_mode},
+                timeout=25,
+            )
+            response.raise_for_status()
+            data = response.json()
+            results = [
+                {
+                    "title": item.get("title") or "Untitled",
+                    "url": item["url"],
+                    "snippet": item["content"].strip(),
+                    "source": "tavily",
+                }
+                for item in data["results"]
+                if item.get("url") and (item.get("content") or "").strip()
+            ]
+            return results, (data.get("answer") or "").strip()
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as exc:
+            print(f"Tavily search failed ({type(exc).__name__})")
+            return None
+
     def search_with_serper(self, query: str, num_results: int = 10) -> List[Dict[str, str]]:
         """
         Search using Serper API (recommended for production)
@@ -117,7 +146,7 @@ class SearchEngine:
                 return results
         
         except Exception as e:
-            print(f"Google Custom Search error: {e}")
+            print(f"Google Custom Search error: {type(e).__name__}")
         
         return []
     
@@ -204,35 +233,20 @@ class SearchEngine:
             print(f"Wikipedia search error: {e}")
             return []
 
-    def search(self, query: str, max_results: int = 10) -> List[Dict[str, str]]:
-        """
-        Multi-strategy search with fallbacks
-        Priority: Serper > Google Custom Search > DuckDuckGo > Wikipedia
-        """
-        
-        # Try Serper API first
-        results = self.search_with_serper(query, max_results)
-        if results:
-            return results
-        
-        # Fallback to Google Custom Search
-        results = self.search_with_google_custom(query, max_results)
-        if results:
-            return results
-        
-        # Fallback to DuckDuckGo
-        results = self.search_with_duckduckgo(query, max_results)
-        if results:
-            return results
-        
-        # Reliable fallback to Wikipedia
-        results = self.search_with_wikipedia(query, max_results)
-        if results:
-            return results
+    def search_with_answer(self, query: str, max_results: int, answer_mode: str | bool):
+        tavily = self.search_with_tavily(query, max_results, answer_mode)
+        if tavily is not None and (tavily[0] or answer_mode is False):
+            return tavily
+        for provider in (self.search_with_serper, self.search_with_google_custom, self.search_with_duckduckgo, self.search_with_wikipedia):
+            results = provider(query, max_results)
+            if results:
+                return results, ""
+        if tavily is None:
+            raise RuntimeError("Search is unavailable. Check your search API key and connection.")
+        return [], ""
 
-        # If all fail, return empty results
-        print(f"Warning: No search results found for '{query}'")
-        return []
+    def search(self, query: str, max_results: int = 10) -> List[Dict[str, str]]:
+        return self.search_with_answer(query, max_results, False)[0]
 
 
 # Global search engine instance

@@ -10,12 +10,6 @@ Tests:
 7. Quick Overview vs Standard vs Deep Analysis differentiation
 """
 
-import sys
-import os
-
-# Add project root to sys.path
-sys.path.insert(0, r"c:\Users\priya\OneDrive\Desktop\AIPRA")
-
 from agent import run_research_agent, extract_findings_from_report
 from llm import parse_llm_research_report, extractive_analyze_sources, clean_source_snippet
 from search import fetch_page_content, normalize_url, process_search_results

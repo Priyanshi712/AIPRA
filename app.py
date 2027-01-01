@@ -15,6 +15,7 @@ from PIL import Image
 import streamlit as st
 import time
 from datetime import datetime
+from html import escape
 from agent import run_research_agent
 from Voice_Input import get_voice_query
 from Image_input import get_image_query
@@ -1977,8 +1978,7 @@ if search_button:
 
     else:
 
-        st.session_state.total_queries += 1
-        st.session_state.last_query = query
+        st.session_state.last_result = None
 
         progress_placeholder = st.empty()
 
@@ -2079,7 +2079,7 @@ if search_button:
                 </div>
 
                 <div class="thinking-text">
-                    Evidence synthesized successfully.
+                    {"Insufficient verified information." if result.get("insufficient_evidence") else "Evidence synthesized successfully."}
                 </div>
 
                 <div class="progress-wrap">
@@ -2101,6 +2101,8 @@ if search_button:
         progress_placeholder.empty()
 
         st.session_state.last_result = result
+        st.session_state.last_query = result["query"]
+        st.session_state.total_queries += 1
 
         findings = result.get("findings", [])
         sources = result.get("sources", [])
@@ -2165,15 +2167,22 @@ if st.session_state.last_result is not None:
     def format_synthesis_html(text: str, sources_list: list) -> str:
         if not text:
             return "<p>No synthesis generated.</p>"
-        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        def render_citations(match):
+            links = []
+            for number in match[1].split(","):
+                idx = int(number)
+                if not 1 <= idx <= len(sources_list):
+                    return match[0]
+                source = sources_list[idx - 1]
+                url = escape(source["url"])
+                title = escape(source["title"])
+                links.append(f"<a href='{url}' target='_blank' title='{title}' style='color:#5f8fff; background:rgba(95,143,255,0.14); padding:2px 7px; border-radius:5px; text-decoration:none; font-weight:600; font-size:12px; margin:0 3px;'>[{idx}]</a>")
+            return "".join(links)
+
         formatted_paras = []
-        for p in paragraphs:
-            for idx, s in enumerate(sources_list, 1):
-                url = s.get("url", "#")
-                title = s.get("title", f"Source {idx}")
-                citation_badge = f"<a href='{url}' target='_blank' title='{title}' style='color:#5f8fff; background:rgba(95,143,255,0.14); padding:2px 7px; border-radius:5px; text-decoration:none; font-weight:600; font-size:12px; margin:0 3px;'>[{idx}]</a>"
-                p = re.sub(rf"\[{idx}\]", citation_badge, p)
-            p = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", p)
+        for paragraph in text.split("\n\n"):
+            p = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", escape(paragraph.strip()))
+            p = re.sub(r"\[(\d{1,4}(?:\s*,\s*\d{1,4})*)\]", render_citations, p)
             formatted_paras.append(f"<p style='margin-bottom:14px; line-height:1.85;'>{p}</p>")
         return "".join(formatted_paras)
 
@@ -2192,7 +2201,7 @@ if st.session_state.last_result is not None:
             <div class="results-count">
                 {len(findings)} findings ·
                 {len(sources)} sources ·
-                {depth}
+                {result["depth"]}
             </div>
 
         </div>
@@ -2221,7 +2230,7 @@ if st.session_state.last_result is not None:
                 margin-bottom:20px;
                 line-height:1.5;
             ">
-                {st.session_state.last_query}
+                {escape(result["query"])}
             </div>
 
             <div class="summary-query">
@@ -2267,7 +2276,7 @@ if st.session_state.last_result is not None:
 
             <div class="stat-card">
                 <div class="stat-value">
-                    {depth}
+                    {result["depth"]}
                 </div>
 
                 <div class="stat-label">
@@ -2277,7 +2286,7 @@ if st.session_state.last_result is not None:
 
             <div class="stat-card">
                 <div class="stat-value">
-                    {num_sources}
+                    {result.get("source_target", num_sources)}
                 </div>
 
                 <div class="stat-label">
@@ -2329,7 +2338,7 @@ if st.session_state.last_result is not None:
                     </div>
 
                     <div class="finding-text" style="line-height:1.75; font-size:13.5px; color:#d4dce7;">
-                        {finding}
+                        {format_synthesis_html(finding, sources)}
                     </div>
 
                 </div>
@@ -2361,7 +2370,7 @@ if st.session_state.last_result is not None:
     # DETAILED ANALYSIS & CROSS-SOURCE PERSPECTIVES (EXPANDABLE)
     # --------------------------------------------------------
 
-    with st.expander("📖 Detailed Analysis, Perspectives & Limitations", expanded=(depth == "Deep Analysis")):
+    with st.expander("📖 Detailed Analysis, Perspectives & Limitations", expanded=(result["depth"] in ("Deep", "Deep Analysis"))):
         
         if detailed_analysis and detailed_analysis != summary:
             st.markdown("### Thematic Analysis")
@@ -2396,8 +2405,8 @@ if st.session_state.last_result is not None:
                 for i, s in enumerate(sources, 1)
             )
             export_doc = f"""# AIPRA Research Brief
-**Query:** {st.session_state.last_query}
-**Depth:** {depth}
+**Query:** {result["query"]}
+**Depth:** {result["depth"]}
 **Date:** {datetime.now().strftime('%Y-%m-%d %H:%M')}
 
 ## Executive Summary
@@ -2431,8 +2440,8 @@ if st.session_state.last_result is not None:
             for i, s in enumerate(sources, 1)
         )
         download_doc = f"""# AIPRA Research Report
-**Research Question:** {st.session_state.last_query}
-**Depth:** {depth}
+**Research Question:** {result["query"]}
+**Depth:** {result["depth"]}
 **Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 
 ## Executive Summary
@@ -2510,7 +2519,7 @@ if st.session_state.last_result is not None:
             render_html(
                 f"""
                 <a
-                    href="{url}"
+                    href="{escape(url)}"
                     target="_blank"
                     class="source-card"
                 >
@@ -2520,15 +2529,15 @@ if st.session_state.last_result is not None:
                         <div>
 
                             <div class="source-number">
-                                SOURCE {idx:02d} · <span style="color:#5f8fff;">{domain}</span> {badge_html}
+                                SOURCE {idx:02d} · <span style="color:#5f8fff;">{escape(domain)}</span> {badge_html}
                             </div>
 
                             <div class="source-title" style="margin-top:6px;">
-                                {title}
+                                {escape(title)}
                             </div>
 
                             <div class="source-url">
-                                {url}
+                                {escape(url)}
                             </div>
 
                         </div>
@@ -2543,7 +2552,7 @@ if st.session_state.last_result is not None:
                     </div>
 
                     <div class="source-snippet">
-                        {snippet[:280]}
+                        {escape(snippet[:280])}
                     </div>
 
                 </a>

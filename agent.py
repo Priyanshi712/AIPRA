@@ -1,146 +1,175 @@
 """
+
 AI Personal Research Agent - Enhanced Version
-Coordinates research planning, web search, page extraction, and comprehensive synthesis.
+Coordinates research planning, searching, and analysis
 """
 
 import re
+from itertools import chain, zip_longest
 from typing import Dict, List, Any
-from llm import create_research_plan, analyze_sources, generate_summary
-from search import search_web, enrich_sources_with_content, normalize_url
+from evidence import (SUMMARY_WORDS, excerpt_answer, matching_passage, rank_sources,
+                      researcher_subject, supported_statements)
+from llm import GeminiError, create_research_plan, analyze_sources, extractive_analyze_sources
+from search import get_search_engine, enrich_sources_with_content, normalize_url
+
+
+def select_sources(batches: list, limit: int, question: str = "", *, researcher=False) -> list:
+    """Interleave search rankings, discarding duplicates and empty evidence."""
+    sources = []
+    seen_urls = set()
+    for item in chain.from_iterable(zip_longest(*batches)):
+        if not item:
+            continue
+        url = (item.get("url") or "").strip()
+        snippet = (item.get("snippet") or "").strip()
+        if not url.startswith(("https://", "http://")) or normalize_url(url) in seen_urls or not snippet:
+            continue
+        seen_urls.add(normalize_url(url))
+        source = {"url": url, "title": item.get("title") or url, "snippet": snippet}
+        if not researcher and item.get("content"):
+            source["content"] = item["content"]
+        sources.append(source)
+    return rank_sources(sources, question, limit, researcher=researcher)
+
+
+def insufficient(subject: str) -> dict:
+    return {"summary": f"Insufficient verified information. {subject}", "findings": []}
+
+
+def finding_limit(depth: str) -> int:
+    return {"Quick": 4, "Standard": 6, "Deep": 8}.get(depth, 6)
 
 
 def run_research_agent(question: str, depth: str = "Standard", num_sources: int = 6) -> Dict[str, Any]:
     """
-    Main research orchestration function.
+    Main research orchestration function
     
     Args:
         question: User's research question
         depth: Research depth ("Quick Overview", "Standard", "Deep Analysis")
-        num_sources: Target number of sources to retrieve
+        num_sources: Number of sources to retrieve
     
     Returns:
-        Dictionary with executive summary, key findings, detailed analysis,
-        source comparison, conclusion, and verified sources.
+        Dictionary with research findings, sources, and summary
     """
     
-    # 1. Determine parameters based on depth
-    depth_config = {
-        "Quick Overview": {
-            "queries": 2,
-            "sources_per_query": 3,
-            "sources_target": 4,
-            "findings_target": 4
-        },
-        "Standard": {
-            "queries": 3,
-            "sources_per_query": max(num_sources, 6),
-            "sources_target": max(num_sources, 6),
-            "findings_target": 6
-        },
-        "Deep Analysis": {
-            "queries": 5,
-            "sources_per_query": min(max(num_sources + 2, 8), 10),
-            "sources_target": min(max(num_sources + 2, 8), 10),
-            "findings_target": 8
-        }
-    }
-    
-    config = depth_config.get(depth, depth_config["Standard"])
-    
-    # Step 1: Create research plan
-    research_plan = create_research_plan(question, num_queries=config["queries"], depth=depth)
-    search_queries = research_plan.get("queries", [question])
-    
-    # Step 2: Gather candidate sources from web search
-    candidate_sources = []
-    seen_urls = set()
-    
-    for query in search_queries:
-        try:
-            results = search_web(query, max_results=config["sources_per_query"])
-            for result in results:
-                raw_url = result.get("url", "").strip()
-                if not raw_url:
-                    continue
-                
-                normalized = normalize_url(raw_url)
-                if normalized not in seen_urls:
-                    seen_urls.add(normalized)
-                    candidate_sources.append({
-                        "title": result.get("title", "Untitled Source").strip(),
-                        "url": raw_url,
-                        "snippet": result.get("snippet", "").strip(),
-                        "content": result.get("content") or result.get("snippet", "").strip(),
-                        "source": result.get("source", "web"),
-                        "is_page_extracted": result.get("is_page_extracted", False)
-                    })
-        except Exception as e:
-            print(f"Error searching for '{query}': {e}")
-            continue
-
-    # Cap candidate sources to target
-    target_count = config["sources_target"]
-    selected_sources = candidate_sources[:target_count]
-
-    # Step 3: Enrich candidate sources with real web page content via BeautifulSoup
-    if selected_sources:
-        try:
-            enriched_sources = enrich_sources_with_content(selected_sources, max_workers=5, timeout=4)
-        except Exception as e:
-            print(f"Error enriching sources with page content: {e}")
-            enriched_sources = selected_sources
-    else:
-        enriched_sources = []
-
-    # Step 4: Multi-section analysis and synthesis
-    synthesis_result = analyze_sources(question, enriched_sources, depth=depth)
-    
-    # Extract components from synthesis
-    if isinstance(synthesis_result, dict):
-        summary = synthesis_result.get("summary", "")
-        findings = synthesis_result.get("findings", [])
-        detailed_analysis = synthesis_result.get("detailed_analysis", "")
-        source_comparison = synthesis_result.get("source_comparison", "")
-        conclusion = synthesis_result.get("conclusion", "")
-        report = synthesis_result.get("report", "")
-    else:
-        report = str(synthesis_result)
-        summary = generate_summary(report, max_length=1500)
-        findings = extract_findings_from_report(report, enriched_sources)
-        detailed_analysis = report
-        source_comparison = "Comparative analysis generated across retrieved sources."
-        conclusion = f"Research concluded with {len(enriched_sources)} evidence sources."
-
-    # Validate findings is never empty when sources exist
-    if not findings and enriched_sources:
-        findings = extract_findings_from_report(report, enriched_sources)
-
-    # Format findings for presentation
-    clean_findings = []
-    for f in findings:
-        if isinstance(f, dict):
-            clean_findings.append(f.get("display") or f.get("text") or str(f))
+    question = question.strip()
+    if not question:
+        raise ValueError("Please enter a research question.")
+    depth = {"Quick Overview": "Quick", "Deep Analysis": "Deep"}.get(depth, depth)
+    query_count = {"Quick": 2, "Standard": 3, "Deep": 5}.get(depth, 3)
+    engine = get_search_engine()
+    subject = researcher_subject(question)
+    if subject:
+        name, topic = subject
+        # Never use a provider's precomputed answer built from unfiltered hits.
+        query = question.replace(name, f'"{name}"', 1)
+        queries = [query]
+        hits = engine.search(query, max(num_sources, 10))
+        matches = []
+        for hit in hits:
+            passage = matching_passage(hit, name, topic)
+            if passage:
+                matches.append({**hit, "snippet": passage})
+        sources = select_sources([matches], num_sources, question, researcher=True)
+        if not sources:
+            answer = insufficient(f"I couldn't link {name} to this topic. Check the name or provide a paper title.")
         else:
-            clean_findings.append(str(f))
+            try:
+                answer = analyze_sources(question, sources, depth)
+            except GeminiError:
+                answer = excerpt_answer(question, sources, finding_limit(depth))
+                if not answer:
+                    answer = insufficient(f"I couldn't confirm a contribution by {name}.")
+                    sources = []
+    else:
+        answer, sources, queries = research_topic(engine, question, depth, query_count, num_sources)
 
-    # Prepare final result
-    result = {
-        "query": question,
-        "summary": summary,
-        "findings": clean_findings,
-        "raw_findings": findings,
-        "detailed_analysis": detailed_analysis,
-        "source_comparison": source_comparison,
-        "conclusion": conclusion,
-        "sources": enriched_sources,
-        "total_sources": len(enriched_sources),
-        "findings_count": len(clean_findings),
-        "report": report,
-        "depth": depth,
-        "search_queries_used": search_queries
+    return build_result(question, depth, num_sources, answer, sources, queries)
+
+
+def build_result(question, depth, num_sources, answer, sources, queries):
+    """Keep the short answer, expanded report and exported source numbers in sync."""
+    summary = answer["summary"]
+    findings = list(answer["findings"])
+    report_depth = {"Quick": "Quick Overview", "Deep": "Deep Analysis"}.get(depth, depth)
+    extra = extractive_analyze_sources(question, sources, report_depth) if sources else {}
+    limit = finding_limit(depth)
+    if sources and not researcher_subject(question):
+        for item in extra["findings"]:
+            if len(findings) >= limit:
+                break
+            text = item["text"]
+            body = text.rsplit(" [", 1)[0].strip()
+            if body and body not in summary and not any(body in f for f in findings):
+                findings.append(text)
+    findings = findings[:limit]
+    raw = []
+    for idx, text in enumerate(findings, 1):
+        refs = [int(n) for group in re.findall(r"\[([\d, ]+)\]", text)
+                for n in re.findall(r"\d{1,4}", group) if 1 <= int(n) <= len(sources)]
+        raw.append({"id": idx, "text": text, "display": text, "source_ids": refs})
+    details = answer.get("detailed_analysis") or extra.get("detailed_analysis", "")
+    comparison = answer.get("source_comparison") or extra.get("source_comparison", "")
+    conclusion = answer.get("conclusion") or summary
+    report = f"# Research Report: {question}\n\n## Executive Summary\n{summary}\n\n## Key Findings\n"
+    report += "\n".join(f"- {finding}" for finding in findings)
+    report += f"\n\n## Detailed Analysis\n{details}\n\n## Source Comparison & Limitations\n{comparison}"
+    report += f"\n\n## Conclusion\n{conclusion}\n\n## References\n"
+    report += "\n".join(f"[{i}] {s['title']} ({s['url']})" for i, s in enumerate(sources, 1))
+    return {
+        "query": question, "summary": summary, "findings": findings,
+        "sources": sources, "total_sources": len(sources), "report": report,
+        "depth": depth, "source_target": num_sources, "search_queries_used": queries,
+        "insufficient_evidence": not sources, "findings_count": len(findings),
+        "raw_findings": raw, "detailed_analysis": details,
+        "source_comparison": comparison, "conclusion": conclusion,
     }
-    
-    return result
+
+
+def research_topic(engine, question, depth, query_count, num_sources):
+    answer_mode = "basic" if depth == "Quick" else "advanced"
+    gemini_error = None
+    try:
+        plan_depth = {"Quick": "Quick Overview", "Deep": "Deep Analysis"}.get(depth, depth)
+        queries = create_research_plan(question, num_queries=query_count, depth=plan_depth)["queries"]
+    except GeminiError as error:
+        queries = [question]
+        gemini_error = error
+
+    # Only the original question's answer can stand in for a failed synthesis.
+    target = min(num_sources, 4) if depth == "Quick" else num_sources
+    primary, direct_answer = engine.search_with_answer(question, target, answer_mode)
+    batches = [primary]
+    for query in queries[1:]:
+        try:
+            batches.append(engine.search(query, target))
+        except RuntimeError:
+            continue
+    sources = select_sources(batches, target, question)
+    if not sources:
+        return insufficient("No retrieved source matched this question closely enough."), [], queries
+
+    sources = enrich_sources_with_content(sources, max_workers=5, timeout=4)
+    if gemini_error is None:
+        try:
+            answer = analyze_sources(question, sources, depth)
+        except GeminiError as error:
+            gemini_error = error
+    if gemini_error is not None:
+        primary_urls = {normalize_url(item["url"]) for item in primary if item.get("url")}
+        primary_sources = [s for s in sources if normalize_url(s["url"]) in primary_urls]
+        statements = supported_statements(direct_answer, primary_sources)
+        if statements:
+            answer = short_answer(statements)
+            if depth != "Quick" and not answer["findings"]:
+                answer = excerpt_answer(question, sources, finding_limit(depth), answer["summary"])
+        else:
+            answer = excerpt_answer(question, sources, finding_limit(depth))
+            if not answer:
+                return insufficient("I couldn't substantiate an answer from the returned sources."), [], queries
+
+    return answer, sources, queries
 
 
 async def run_research_agent_async(question: str, depth: str = "Standard", num_sources: int = 6) -> Dict[str, Any]:
@@ -220,24 +249,38 @@ def extract_findings_from_report(report: str, sources: List[Dict[str, Any]] = No
     return formatted_findings
 
 
+def short_answer(statements: list[str]) -> dict:
+    """Keep a short explanation together, moving further detail into findings."""
+    parts = list(dict.fromkeys(statements))
+    count = 1
+    while count < min(3, len(parts)) and len(" ".join(parts[:count + 1]).split()) <= SUMMARY_WORDS:
+        count += 1
+    return {"summary": " ".join(parts[:count]), "findings": parts[count:]}
+
+
 def validate_research_result(result: Dict[str, Any]) -> bool:
     """
-    Validate research result completeness.
+    Validate research result completeness
     """
     required_fields = ["query", "summary", "findings", "sources"]
-    return all(field in result and result[field] is not None for field in required_fields)
+    return all(field in result for field in required_fields)
 
 
+# Example usage
 if __name__ == "__main__":
-    test_query = "What is artificial intelligence and its key mechanisms?"
-    print(f"Running test research on: {test_query}\n")
-    res = run_research_agent(test_query, depth="Standard", num_sources=6)
+    # Test the research agent
+    test_query = "What are the latest developments in artificial intelligence?"
+    result = run_research_agent(test_query, depth="Standard")
+
     print("=" * 80)
-    print(f"SUMMARY:\n{res['summary']}\n")
-    print(f"FINDINGS ({len(res['findings'])}):")
-    for i, f in enumerate(res['findings'], 1):
-        print(f"  {i}. {f}\n")
-    print(f"SOURCES ({len(res['sources'])}):")
-    for i, s in enumerate(res['sources'], 1):
-        extracted_flag = "PAGE" if s.get("is_page_extracted") else "SNIPPET"
-        print(f"  {i}. [{extracted_flag}] {s['title']} -> {s['url']}")
+    print("RESEARCH RESULTS")
+    print("=" * 80)
+    print(f"Query: {result['query']}")
+    print(f"\nSummary:\n{result['summary']}\n")
+    print(f"Findings ({len(result['findings'])}):")
+    for i, finding in enumerate(result['findings'], 1):
+        print(f"  {i}. {finding}\n")
+    print(f"Sources ({len(result['sources'])}):")
+    for i, source in enumerate(result['sources'], 1):
+        print(f"  {i}. {source['title']}")
+        print(f"     {source['url']}\n")
