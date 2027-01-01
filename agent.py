@@ -5,9 +5,30 @@ Coordinates research planning, searching, and analysis
 """
 
 import asyncio
+import re
+from itertools import chain, zip_longest
 from typing import Dict, List, Any
-from llm import create_research_plan, analyze_sources, generate_summary
-from search import search_web
+from evidence import matching_passage, researcher_subject
+from llm import GeminiError, create_research_plan, analyze_sources
+from search import get_search_engine
+
+
+def select_sources(batches: list, limit: int) -> list:
+    """Interleave search rankings, discarding duplicates and empty evidence."""
+    sources = []
+    seen_urls = set()
+    for item in chain.from_iterable(zip_longest(*batches)):
+        if not item:
+            continue
+        url = (item.get("url") or "").strip()
+        snippet = (item.get("snippet") or "").strip()
+        if not url.startswith(("https://", "http://")) or url in seen_urls or not snippet:
+            continue
+        seen_urls.add(url)
+        sources.append({"url": url, "title": item.get("title") or url, "snippet": snippet})
+        if len(sources) == limit:
+            break
+    return sources
 
 
 async def run_research_agent_async(question: str, depth: str = "Standard", num_sources: int = 6) -> Dict[str, Any]:
@@ -23,120 +44,108 @@ async def run_research_agent_async(question: str, depth: str = "Standard", num_s
         Dictionary with research findings, sources, and summary
     """
     
-    # Determine search parameters based on depth
-    depth_config = {
-        "Quick Overview": {"queries": 2, "sources_per_query": 3},
-        "Standard": {"queries": 3, "sources_per_query": num_sources},
-        "Deep Analysis": {"queries": 5, "sources_per_query": min(num_sources + 2, 10)}
+    question = question.strip()
+    if not question:
+        raise ValueError("Please enter a research question.")
+    depth = {"Quick Overview": "Quick", "Deep Analysis": "Deep"}.get(depth, depth)
+    query_count = {"Quick": 1, "Standard": 3, "Deep": 5}.get(depth, 3)
+    engine = get_search_engine()
+    subject = researcher_subject(question)
+    if subject:
+        name, topic = subject
+        # Never use a provider's precomputed answer built from unfiltered hits.
+        query = question.replace(name, f'"{name}"', 1)
+        queries = [query]
+        hits = engine.search(query, max(num_sources, 10))
+        matches = []
+        for hit in hits:
+            passage = matching_passage(hit, name, topic)
+            if passage:
+                matches.append({**hit, "snippet": passage})
+        sources = select_sources([matches], num_sources)
+        if not sources:
+            answer = {
+                "summary": (
+                    f"Insufficient verified information. I couldn't find a source linking "
+                    f"{name} to the subject of your question. "
+                    "Check the spelling or provide an affiliation or paper title."
+                ),
+                "findings": [],
+            }
+        else:
+            try:
+                answer = analyze_sources(question, sources, depth)
+            except GeminiError:
+                # Keep each excerpt traceable to its own displayed source.
+                excerpts = [f'“{s["snippet"]}” [{i}]' for i, s in enumerate(sources, 1)]
+                answer = {"summary": excerpts[0], "findings": excerpts[1:6]}
+    else:
+        answer, sources, queries = research_topic(engine, question, depth, query_count, num_sources)
+
+    summary, findings = answer["summary"], answer["findings"]
+    report = "## Executive Summary\n" + summary + "\n\n## Key Findings\n"
+    report += "\n".join(f"- {finding}" for finding in findings)
+    return {
+        "query": question, "summary": summary, "findings": findings,
+        "sources": sources, "total_sources": len(sources), "report": report,
+        "depth": depth, "source_target": num_sources, "search_queries_used": queries,
+        "insufficient_evidence": not sources,
     }
-    
-    config = depth_config.get(depth, depth_config["Standard"])
-    
-    # Step 1: Create research plan
-    research_plan = create_research_plan(question, num_queries=config["queries"])
-    search_queries = research_plan.get("queries", [question])
-    
-    # Step 2: Gather sources from web search
-    all_sources = []
-    
-    seen_urls = set()
-    
-    for query in search_queries:
+
+
+def research_topic(engine, question, depth, query_count, num_sources):
+    answer_mode = "basic" if depth == "Quick" else "advanced"
+    gemini_error = None
+    try:
+        queries = create_research_plan(question, num_queries=query_count)["queries"]
+    except GeminiError as error:
+        queries = [question]
+        gemini_error = error
+
+    # Only the original question's answer can stand in for a failed synthesis.
+    primary, direct_answer = engine.search_with_answer(question, num_sources, answer_mode)
+    batches = [primary]
+    for query in queries[1:]:
         try:
-            search_results = search_web(query, max_results=config["sources_per_query"])
-            
-            for result in search_results:
-                url = result.get("url", "")
-                if url and url not in seen_urls:
-                    seen_urls.add(url)
-                    all_sources.append({
-                        "title": result.get("title", "Untitled"),
-                        "url": url,
-                        "snippet": result.get("snippet", ""),
-                        "content": result.get("snippet", "")[:600]
-                    })
-        except Exception as e:
-            print(f"Error searching for '{query}': {e}")
+            batches.append(engine.search(query, num_sources))
+        except RuntimeError:
             continue
-    
-    # Limit to requested number of sources
-    all_sources = all_sources[:num_sources]
-    
-    # Step 3: Analyze sources and generate report
-    report = analyze_sources(question, all_sources)
-    
-    # Step 4: Generate summary
-    summary = generate_summary(report, max_length=300)
-    
-    # Step 5: Extract findings from report
-    findings = extract_findings_from_report(report)
-    
-    # Prepare result
-    result = {
-        "query": question,
-        "summary": summary,
-        "findings": findings,
-        "sources": all_sources[:6],  # Return top 6 sources for display
-        "total_sources": len(all_sources),
-        "report": report,
-        "depth": depth,
-        "search_queries_used": search_queries
-    }
-    
-    return result
+    sources = select_sources(batches, num_sources)
+    if not sources:
+        raise RuntimeError("No usable web sources were returned. Check your search API key and connection.")
+
+    if gemini_error is None:
+        try:
+            answer = analyze_sources(question, sources, depth)
+        except GeminiError as error:
+            gemini_error = error
+    if gemini_error is not None:
+        if not direct_answer.strip():
+            raise RuntimeError(f"{gemini_error} Search returned no alternative answer.") from None
+        # Keep the answer and its original evidence together, including when
+        # a secondary search turned up different results.
+        sources = select_sources([primary], num_sources)
+        if not sources:
+            raise RuntimeError("The search answer had no usable supporting sources.")
+        answer = split_search_answer(direct_answer)
+
+    return answer, sources, queries
 
 
 def run_research_agent(question: str, depth: str = "Standard", num_sources: int = 6) -> Dict[str, Any]:
     """
     Synchronous wrapper for research agent
     """
-    try:
-        loop = asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    
-    return loop.run_until_complete(run_research_agent_async(question, depth, num_sources))
+    return asyncio.run(run_research_agent_async(question, depth, num_sources))
 
 
-def extract_findings_from_report(report: str) -> List[str]:
-    """
-    Extract key findings from the research report
-    """
-    findings = []
-    
-    # Split by bullet points or numbered lists
-    lines = report.split('\n')
-    current_finding = []
-    
-    for line in lines:
-        line = line.strip()
-        
-        # Skip headers and empty lines
-        if not line or line.startswith('#'):
-            if current_finding:
-                finding_text = ' '.join(current_finding).strip()
-                if finding_text and len(finding_text) > 20:
-                    findings.append(finding_text)
-                current_finding = []
-            continue
-        
-        # Detect bullet points and numbered items
-        if any(line.startswith(x) for x in ['-', '•', '*', '1.', '2.', '3.']):
-            line = line.lstrip('-•* 0123456789.').strip()
-            if line:
-                current_finding.append(line)
-        elif current_finding:
-            current_finding.append(line)
-    
-    # Add remaining finding
-    if current_finding:
-        finding_text = ' '.join(current_finding).strip()
-        if finding_text and len(finding_text) > 20:
-            findings.append(finding_text)
-    
-    # Return top 5 findings, each limited to 250 chars
-    return [f[:250] for f in findings[:5] if f]
+def split_search_answer(text: str) -> dict:
+    """Display the direct response first and keep supporting sentences intact."""
+    sentences = re.split(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z0-9])|\n+", text.strip())
+    parts = [part.strip() for part in sentences if part.strip()]
+    if len(parts) > 6:
+        parts[5:] = [" ".join(parts[5:])]
+    return {"summary": parts[0], "findings": parts[1:]}
 
 
 def validate_research_result(result: Dict[str, Any]) -> bool:

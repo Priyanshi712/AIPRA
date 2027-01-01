@@ -1,6 +1,7 @@
 import streamlit as st
 import time
 from datetime import datetime
+from html import escape
 from agent import run_research_agent
 from Voice_Input import get_voice_query
 from Image_input import get_image_query
@@ -1888,8 +1889,7 @@ if search_button:
 
     else:
 
-        st.session_state.total_queries += 1
-        st.session_state.last_query = query
+        st.session_state.last_result = None
 
         progress_placeholder = st.empty()
 
@@ -1990,7 +1990,7 @@ if search_button:
                 </div>
 
                 <div class="thinking-text">
-                    Evidence synthesized successfully.
+                    {"Insufficient verified information." if result.get("insufficient_evidence") else "Evidence synthesized successfully."}
                 </div>
 
                 <div class="progress-wrap">
@@ -2012,6 +2012,8 @@ if search_button:
         progress_placeholder.empty()
 
         st.session_state.last_result = result
+        st.session_state.last_query = result["query"]
+        st.session_state.total_queries += 1
 
         findings = result.get("findings", [])
         sources = result.get("sources", [])
@@ -2108,7 +2110,7 @@ if st.session_state.last_result is not None:
                 margin-bottom:18px;
                 line-height:1.5;
             ">
-                {st.session_state.last_query}
+                {escape(result["query"])}
             </div>
 
             <div class="summary-query">
@@ -2116,7 +2118,7 @@ if st.session_state.last_result is not None:
             </div>
 
             <div class="summary-text">
-                {summary}
+                {escape(summary)}
             </div>
 
         </div>
@@ -2154,7 +2156,7 @@ if st.session_state.last_result is not None:
 
             <div class="stat-card">
                 <div class="stat-value">
-                    {depth}
+                    {result["depth"]}
                 </div>
 
                 <div class="stat-label">
@@ -2164,7 +2166,7 @@ if st.session_state.last_result is not None:
 
             <div class="stat-card">
                 <div class="stat-value">
-                    {num_sources}
+                    {result.get("source_target", num_sources)}
                 </div>
 
                 <div class="stat-label">
@@ -2216,7 +2218,7 @@ if st.session_state.last_result is not None:
                     </div>
 
                     <div class="finding-text">
-                        {finding}
+                        {escape(finding)}
                     </div>
 
                 </div>
@@ -2234,7 +2236,7 @@ if st.session_state.last_result is not None:
         col1, col2, col3 = st.columns(3)
         with col1:
             if st.button("📋 Copy Results", use_container_width=True):
-                results_text = f"Query: {query}\n\n"
+                results_text = f"Query: {result['query']}\n\n"
                 results_text += f"Summary: {result.get('summary', '')}\n\n"
                 results_text += "Key Findings:\n"
                 for i, finding in enumerate(findings, 1):
@@ -2297,7 +2299,7 @@ if st.session_state.last_result is not None:
             render_html(
                 f"""
                 <a
-                    href="{url}"
+                    href="{escape(url)}"
                     target="_blank"
                     class="source-card"
                 >
@@ -2311,11 +2313,11 @@ if st.session_state.last_result is not None:
                             </div>
 
                             <div class="source-title">
-                                {title}
+                                {escape(title)}
                             </div>
 
                             <div class="source-url">
-                                {url}
+                                {escape(url)}
                             </div>
 
                         </div>
@@ -2330,7 +2332,7 @@ if st.session_state.last_result is not None:
                     </div>
 
                     <div class="source-snippet">
-                        {snippet[:220]}
+                        {escape(snippet[:220])}
                     </div>
 
                 </a>
